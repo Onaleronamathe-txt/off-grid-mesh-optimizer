@@ -5,6 +5,7 @@ import asyncio
 from backend.simulation_engine import SimulationEngine
 from config.settings import settings
 from backend.utils.logger import setup_logger
+from backend.models.device import PriorityLevel
 from datetime import datetime
 
 logger = setup_logger(__name__)
@@ -269,6 +270,78 @@ async def toggle_device(node_id: str, device_id: str):
         return {"error": str(e)}
 
 
+@app.post("/api/node/{node_id}/device/{device_id}/priority")
+async def set_device_priority(node_id: str, device_id: str, priority: int):
+    """Set device priority (0=LOW, 1=NORMAL, 2=HIGH, 3=CRITICAL)."""
+    
+    if not simulation_engine:
+        return {"error": "No simulation running"}
+    
+    try:
+        if not 0 <= priority <= 3:
+            return {"error": "Priority must be 0-3 (0=LOW, 1=NORMAL, 2=HIGH, 3=CRITICAL)"}
+        
+        node = next((n for n in simulation_engine.nodes if n.house_id == node_id), None)
+        
+        if not node:
+            return {"error": f"Node {node_id} not found"}
+        
+        device = node.nilm_controller.devices.get(device_id)
+        
+        if not device:
+            return {"error": f"Device {device_id} not found"}
+        
+        # Update priority
+        device.priority = PriorityLevel(priority)
+        
+        logger.info(f"Device {device.name} on {node_id} priority set to {device.priority.name}")
+        
+        return {
+            "device_id": device_id,
+            "device_name": device.name,
+            "priority": priority,
+            "priority_label": device.priority.name
+        }
+    
+    except Exception as e:
+        logger.error(f"Error setting priority: {str(e)}")
+        return {"error": str(e)}
+
+
+@app.post("/api/node/{node_id}/manual-shed")
+async def manual_power_shed(node_id: str, watts: int):
+    """Manually shed specified watts from a node."""
+    
+    if not simulation_engine:
+        return {"error": "No simulation running"}
+    
+    try:
+        if watts < 0:
+            return {"error": "Watts must be positive"}
+        
+        node = next((n for n in simulation_engine.nodes if n.house_id == node_id), None)
+        
+        if not node:
+            return {"error": f"Node {node_id} not found"}
+        
+        # Execute shedding
+        result = node.nilm_controller.shed_power(watts)
+        
+        logger.info(f"Manual shed on {node_id}: {result['watts_freed']}W from {len(result['devices_shed'])} devices")
+        
+        return {
+            "node_id": node_id,
+            "watts_requested": watts,
+            "watts_freed": result['watts_freed'],
+            "devices_shed": result['devices_shed'],
+            "success": result['success']
+        }
+    
+    except Exception as e:
+        logger.error(f"Error manual shedding: {str(e)}")
+        return {"error": str(e)}
+
+
 # This allows Flask/Uvicorn to run
 if __name__ == "__main__":
     import uvicorn
@@ -277,4 +350,4 @@ if __name__ == "__main__":
         host="0.0.0.0",
         port=8000,
         reload=True  # Auto-reload on code changes
-    ) 
+    )

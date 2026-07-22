@@ -2,6 +2,8 @@ import { useEffect } from 'react';
 import { useSimulationStore } from '../store/simulationStore';
 import SimulationControls from './SimulationControls';
 import NodeGrid from './NodeGrid';
+import DeviceControls from './DeviceControls';
+import PowerOverride from './PowerOverride';
 
 export default function Dashboard() {
     const { isRunning, error, updateStatus } = useSimulationStore();
@@ -18,7 +20,7 @@ export default function Dashboard() {
     }, [isRunning, updateStatus]);
 
     return (
-        <div style={{ maxWidth: '1200px', margin: '0 auto', padding: '20px' }}>
+        <div style={{ maxWidth: '1400px', margin: '0 auto', padding: '20px' }}>
             <h1>🔋 Off-Grid Mesh Optimizer</h1>
             
             {error && (
@@ -35,6 +37,8 @@ export default function Dashboard() {
 
             <SimulationControls />
             <NodeGrid />
+            <DeviceControls />
+            <PowerOverride />
         </div>
     );
 }
