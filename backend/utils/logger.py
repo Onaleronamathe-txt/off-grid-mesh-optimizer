@@ -1,37 +1,23 @@
-# backend/utils/logger.py
 import logging
-import logging.handlers
-import os
+import sys
 
 def setup_logger(name):
-    """Configure logging for the application."""
-    
-    # Create logs folder
-    os.makedirs("logs", exist_ok=True)
-    
+    """Setup logger with UTF-8 encoding support."""
     logger = logging.getLogger(name)
-    logger.setLevel(logging.DEBUG)
+    logger.setLevel(logging.INFO)
     
-    # Console output (what you see in terminal)
-    console = logging.StreamHandler()
-    console.setLevel(logging.DEBUG)
+    # Create console handler with UTF-8 support
+    handler = logging.StreamHandler(sys.stdout)
+    handler.setLevel(logging.INFO)
     
-    # File output (stored in logs/)
-    file_handler = logging.handlers.RotatingFileHandler(
-        "logs/mesh_simulator.log",
-        maxBytes=10485760,  # 10MB before rotating
-        backupCount=5
-    )
-    file_handler.setLevel(logging.DEBUG)
-    
-    # Format (what the log message looks like)
+    # Create formatter
     formatter = logging.Formatter(
         '%(asctime)s - %(name)s - %(levelname)s - %(message)s'
     )
-    console.setFormatter(formatter)
-    file_handler.setFormatter(formatter)
+    handler.setFormatter(formatter)
     
-    logger.addHandler(console)
-    logger.addHandler(file_handler)
+    # Add handler to logger
+    if not logger.handlers:
+        logger.addHandler(handler)
     
     return logger

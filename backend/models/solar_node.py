@@ -17,6 +17,12 @@ class SolarNode:
     """
     Represents a single node in the mesh network.
     
+    Each node has:
+    - Solar panels for energy generation
+    - Battery storage
+    - Connected devices (managed by NILM controller)
+    - Smart power management
+    
     Key design: Every function validates inputs and handles errors gracefully.
     """
     
@@ -30,15 +36,28 @@ class SolarNode:
         if initial_charge_wh < 0 or initial_charge_wh > battery_capacity_wh:
             raise ValueError(f"Initial charge must be between 0 and {battery_capacity_wh}")
         
-        # Store properties
+        # Node identification
         self.house_id = house_id
+        
+        # Battery system
         self.battery_max = battery_capacity_wh
         self.battery_current = initial_charge_wh
-        self.solar_generation = 0.0
-        self.power_demand = 0.0
+        
+        # Solar system
+        self.solar_generation = 0.0  # Watts
+        self.solar_panel_power = 100.0  # Max panel power (watts)
+        
+        # Load/Demand
+        self.power_demand = 0.0  # Traditional demand (for compatibility)
+        
+        # Network status
         self.is_online = True
         
-        # Tracking
+        # NILM System (added by SimulationEngine)
+        self.nilm_controller = None  # Will be initialized with devices
+        self.power_strategy = None  # Will handle power shedding
+        
+        # Tracking/Logging
         self.fault_log = []
         
         logger.info(f"Initialized node {house_id} with {battery_capacity_wh}Wh capacity")
@@ -59,14 +78,15 @@ class SolarNode:
                 logger.warning(f"Sun intensity {sun_intensity} out of range, clamping")
                 sun_intensity = max(0.0, min(1.0, sun_intensity))
             
-            # Calculate generation and demand
-            self.solar_generation = 10 * sun_intensity  # 10W max panel
+            # Calculate solar generation based on panel power and sun intensity
+            self.solar_generation = self.solar_panel_power * sun_intensity
+            
+            # Calculate random power demand (for backward compatibility with mesh optimizer)
             import random
             self.power_demand = random.uniform(2, 12)  # 2-12W random load
             
-            # Update battery
-            net_energy = self.solar_generation - self.power_demand
-            self.battery_current = max(0.0, min(self.battery_max, self.battery_current + net_energy))
+            # Note: Battery update is now handled by SimulationEngine with NILM load
+            # This method just updates the environmental readings
             
             return True
         
@@ -76,12 +96,17 @@ class SolarNode:
             return False
     
     def get_status(self):
-        """Return comprehensive status (with error handling)."""
+        """
+        Return comprehensive status (with error handling).
+        
+        Returns:
+            dict: Current node status with battery, generation, demand, etc.
+        """
         try:
             balance = self.solar_generation - self.power_demand
             battery_pct = (self.battery_current / self.battery_max) * 100
             
-            # Determine status
+            # Determine status based on battery level
             if not self.is_online:
                 status = NodeStatus.OFFLINE.value
             elif battery_pct < 10:
@@ -105,3 +130,28 @@ class SolarNode:
         except Exception as e:
             logger.error(f"Error getting status for {self.house_id}: {str(e)}")
             return {"id": self.house_id, "error": str(e)}
+    
+    def set_battery(self, wh):
+        """
+        Directly set battery charge (for simulation updates).
+        
+        Args:
+            wh: Battery charge in Wh
+        """
+        self.battery_current = max(0.0, min(self.battery_max, wh))
+    
+    def get_battery_percentage(self):
+        """Get battery level as percentage."""
+        return (self.battery_current / self.battery_max) * 100
+    
+    def is_critical(self):
+        """Check if node is in critical battery state."""
+        return self.get_battery_percentage() < 10
+    
+    def is_warning(self):
+        """Check if node is in warning battery state."""
+        return self.get_battery_percentage() < 30
+    
+    def __repr__(self):
+        """String representation of node."""
+        return f"SolarNode({self.house_id}, {self.get_battery_percentage():.1f}%)"
