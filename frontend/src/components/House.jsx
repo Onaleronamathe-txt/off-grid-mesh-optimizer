@@ -1,75 +1,46 @@
-import { useRef, useState } from 'react';
+import { useGLTF } from '@react-three/drei';
+import { useEffect, useRef, useState } from 'react';
 
-export default function House({ node, position, onClick }) {
-  const houseRef = useRef();
-  const [hovered, setHovered] = useState(false);
+export default function House({ node, position }) {
+    const [hovered, setHovered] = useState(false);
+    const groupRef = useRef();
 
-  const getHouseColor = () => {
-    if (node.status === 'CRITICAL') return '#ff0000';
-    if (node.status === 'WARNING') return '#ffff00';
-    return '#ffffff';
-  };
+    // Load your 3D model
+    const { scene } = useGLTF('/models/scene.gltf');
 
-  const getEmissive = () => {
-    if (hovered) return '#cccccc';
-    if (node.battery_pct > 80) return '#aaaaaa';
-    return '#000000';
-  };
+    // Change color based on battery
+    useEffect(() => {
+        if (!scene) return;
 
-  return (
-    <group position={position} ref={houseRef}>
-      <mesh
-        castShadow
-        receiveShadow
-        onPointerEnter={() => setHovered(true)}
-        onPointerLeave={() => setHovered(false)}
-        onClick={onClick}
-      >
-        <boxGeometry args={[1.2, 1.2, 1.2]} />
-        <meshStandardMaterial
-          color={getHouseColor()}
-          emissive={getEmissive()}
-          metalness={0.3}
-          roughness={0.4}
-        />
-      </mesh>
+        const getColor = () => {
+            const battery = node?.battery_pct || 0;
+            if (battery > 50) return 0xffffff; // White = healthy
+            if (battery > 20) return 0xffff00; // Yellow = warning
+            return 0xff0000; // Red = critical
+        };
 
-      <mesh position={[0, 0.8, 0]} castShadow>
-        <coneGeometry args={[0.85, 0.8, 4]} />
-        <meshStandardMaterial color="#333333" />
-      </mesh>
+        // Find all meshes and change their color
+        scene.traverse((child) => {
+            if (child.isMesh) {
+                if (child.material) {
+                    // Clone material so it doesn't affect other houses
+                    child.material = child.material.clone();
+                    child.material.color.setHex(getColor());
+                    child.material.emissive.setHex(hovered ? 0x666666 : 0x000000);
+                }
+            }
+        });
+    }, [node?.battery_pct, hovered, scene]);
 
-      <mesh position={[0, -0.2, 0.61]}>
-        <boxGeometry args={[0.3, 0.6, 0.1]} />
-        <meshStandardMaterial color="#000000" />
-      </mesh>
-
-      <mesh position={[0, 1.3, 0]} rotation={[0.3, 0, 0]}>
-        <boxGeometry args={[0.8, 0.05, 0.6]} />
-        <meshStandardMaterial color="#444444" metalness={0.8} />
-      </mesh>
-
-      <mesh position={[0, -0.5, 0]}>
-        <sphereGeometry args={[0.2, 8, 8]} />
-        <meshStandardMaterial
-          color={getHouseColor()}
-          emissive={getHouseColor()}
-          opacity={0.6}
-          transparent
-        />
-      </mesh>
-
-      {hovered && (
-        <mesh position={[0, 0, 0]}>
-          <boxGeometry args={[1.4, 1.4, 1.4]} />
-          <meshBasicMaterial
-            color="#cccccc"
-            wireframe
-            transparent
-            opacity={0.5}
-          />
-        </mesh>
-      )}
-    </group>
-  );
+    return (
+        <group
+            ref={groupRef}
+            position={position}
+            onPointerEnter={() => setHovered(true)}
+            onPointerLeave={() => setHovered(false)}
+            scale={[1, 1, 1]}
+        >
+            <primitive object={scene.clone()} />
+        </group>
+    );
 }

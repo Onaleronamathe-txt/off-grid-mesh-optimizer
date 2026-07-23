@@ -1,100 +1,43 @@
-import { useState, useEffect } from 'react';
-import Scene3D from './components/Scene3D';
-import Sidebar from './components/Sidebar';
-import { simulationAPI } from './services/api';
+import './App.css'
+import Scene3DLayout from './components/Scene3DLayout'
+import SimulationControls from './components/SimulationControls'
+import { useSimulationStore } from './store/simulationStore'
+import { useEffect } from 'react'
 
-export default function App() {
-  const [nodes, setNodes] = useState([]);
-  const [selectedNode, setSelectedNode] = useState(null);
-  const [simulationStatus, setSimulationStatus] = useState({
-    running: false,
-    currentHour: 0
-  });
-  const [loading, setLoading] = useState(false);
+function App() {
+  const { updateStatus, isRunning } = useSimulationStore()
 
-  const handleStartSimulation = async () => {
-    setLoading(true);
-    try {
-      const result = await simulationAPI.start(9, 24);
-      setNodes(result.nodes);
-      setSimulationStatus({ running: true, currentHour: 0 });
-    } catch (error) {
-      console.error('Failed:', error);
-    } finally {
-      setLoading(false);
-    }
-  };
-
+  // Poll for updates
   useEffect(() => {
-    if (!simulationStatus.running) return;
-
-    const interval = setInterval(async () => {
-      try {
-        const status = await simulationAPI.getStatus();
-        if (status.status === 'running') {
-          setNodes(status.nodes);
-          setSimulationStatus({
-            running: true,
-            currentHour: status.current_hour
-          });
-        }
-      } catch (error) {
-        console.error('Update failed:', error);
-      }
-    }, 1000);
-
-    return () => clearInterval(interval);
-  }, [simulationStatus.running]);
-
-  const handleSimulationControl = async (action) => {
-    if (action === 'play') {
-      if (!simulationStatus.running && nodes.length === 0) {
-        await handleStartSimulation();
-      } else {
-        await simulationAPI.resume();
-        setSimulationStatus({ ...simulationStatus, running: true });
-      }
-    } else if (action === 'pause') {
-      await simulationAPI.pause();
-      setSimulationStatus({ ...simulationStatus, running: false });
-    } else if (action === 'reset') {
-      await simulationAPI.stop();
-      setNodes([]);
-      setSelectedNode(null);
-      setSimulationStatus({ running: false, currentHour: 0 });
+    let interval
+    if (isRunning) {
+      interval = setInterval(() => {
+        updateStatus()
+      }, 2000)
     }
-  };
+    return () => clearInterval(interval)
+  }, [isRunning, updateStatus])
 
   return (
-    <div className="flex w-full h-screen bg-black">
-      <div className="flex-1">
-        {loading ? (
-          <div className="w-full h-full flex items-center justify-center text-white text-xl">
-            🚀 Starting 9 houses...
-          </div>
-        ) : nodes.length === 0 ? (
-          <div className="w-full h-full flex items-center justify-center">
-            <button
-              onClick={handleStartSimulation}
-              className="bg-green-600 hover:bg-green-700 text-white font-bold py-4 px-8 rounded-lg text-xl"
-            >
-              🚀 Start Simulation (9 Houses)
-            </button>
-          </div>
-        ) : (
-          <Scene3D 
-            nodes={nodes} 
-            onHouseClick={setSelectedNode}
-          />
-        )}
+    <div style={{ position: 'relative', width: '100vw', height: '100vh', overflow: 'hidden' }}>
+      <Scene3DLayout />
+      
+      {/* Floating Controls at Top Left */}
+      <div style={{
+        position: 'absolute',
+        top: '20px',
+        left: '20px',
+        zIndex: 1000,
+        backgroundColor: 'rgba(0, 0, 0, 0.9)',
+        padding: '20px',
+        borderRadius: '8px',
+        border: '1px solid #333333',
+        minWidth: '300px'
+      }}>
+        <SimulationControls />
       </div>
-
-      <Sidebar
-        selectedNode={selectedNode}
-        simulationStatus={simulationStatus}
-        nodes={nodes}
-        onSimulationControl={handleSimulationControl}
-      />
     </div>
-  );
+  )
 }
+
+export default App
