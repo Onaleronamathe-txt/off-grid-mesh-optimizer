@@ -4,15 +4,14 @@ const API_BASE = 'http://localhost:8000/api';
 
 const api = axios.create({
     baseURL: API_BASE,
+    timeout: 10000,
     headers: {
         'Content-Type': 'application/json',
-    },
+    }
 });
 
-// Simulation endpoints
 export const simulationAPI = {
-    // Start a new simulation
-    start: async (numNodes = 5, hours = 24) => {
+    start: async (numNodes = 9, hours = 24) => {
         try {
             const response = await api.post('/simulation/start', null, {
                 params: { num_nodes: numNodes, hours: hours }
@@ -24,46 +23,42 @@ export const simulationAPI = {
         }
     },
 
-    // Get current simulation status
     getStatus: async () => {
         try {
             const response = await api.get('/simulation/status');
             return response.data;
         } catch (error) {
-            console.error('Failed to get simulation status:', error);
+            console.error('Failed to get status:', error);
             throw error;
         }
     },
 
-    // Get simulation report
-    getReport: async () => {
+    pause: async () => {
         try {
-            const response = await api.get('/simulation/report');
+            const response = await api.post('/simulation/pause');
             return response.data;
         } catch (error) {
-            console.error('Failed to get simulation report:', error);
+            console.error('Failed to pause:', error);
             throw error;
         }
     },
 
-    // Stop the simulation
+    resume: async () => {
+        try {
+            const response = await api.post('/simulation/resume');
+            return response.data;
+        } catch (error) {
+            console.error('Failed to resume:', error);
+            throw error;
+        }
+    },
+
     stop: async () => {
         try {
             const response = await api.post('/simulation/stop');
             return response.data;
         } catch (error) {
-            console.error('Failed to stop simulation:', error);
-            throw error;
-        }
-    },
-
-    // Health check
-    healthCheck: async () => {
-        try {
-            const response = await api.get('/health');
-            return response.data;
-        } catch (error) {
-            console.error('Health check failed:', error);
+            console.error('Failed to stop:', error);
             throw error;
         }
     }
