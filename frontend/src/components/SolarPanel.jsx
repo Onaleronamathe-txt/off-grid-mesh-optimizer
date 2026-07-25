@@ -9,8 +9,8 @@ export default function SolarPanel({ position = [0, 0, 0] }) {
         <group
             ref={groupRef}
             position={position}
-            scale={[2, 2, 2]}
-            rotation={[Math.PI / 2, 0, 0]}
+            scale={[1.5, 1.5, 1.5]}
+            rotation={[0, 0, 0]} 
         >
             <primitive object={scene.clone()} />
         </group>
