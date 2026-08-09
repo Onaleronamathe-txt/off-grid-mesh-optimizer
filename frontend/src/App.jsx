@@ -6,6 +6,9 @@ import { Canvas, useFrame } from '@react-three/fiber';
 import { OrbitControls, Html, Grid, Line } from '@react-three/drei';
 import * as THREE from 'three';
 import { useSimulation } from '@/hooks/useSimulation.js';
+import { useRealWeather } from '@/hooks/useRealWeather.js';
+
+
 
 function cn(...inputs) {
   return twMerge(clsx(inputs));
@@ -185,6 +188,17 @@ export default function App() {
     reset,
   } = useSimulation();
 
+  const {
+    location,
+    weatherData,
+    loading: weatherLoading,
+    error: weatherError,
+    useRealWeather: useRealWeatherMode,
+    lastFetch,
+    requestLocationAndWeather,
+    getHourlyForecast
+  } = useRealWeather();
+
   const [nodeCount, setNodeCount] = useState(8);
   const [simDuration, setSimDuration] = useState(24);
   const [conservationTarget, setConservationTarget] = useState(40);
@@ -223,15 +237,26 @@ export default function App() {
     }
   }, [nodeCount, validateNodeCount, setNodes, setError]);
 
-  useEffect(() => {
-    if (!isSimulating) return;
+ useEffect(() => {
+  if (!isSimulating) return;
 
-    const interval = setInterval(() => {
-      runSimulationTick(sunIntensity, conservationTarget);
-    }, 800);
+  let currentHour = 0;
+  const hourlyForecast = useRealWeatherMode && weatherData ? getHourlyForecast() : null;
 
-    return () => clearInterval(interval);
-  }, [isSimulating, sunIntensity, conservationTarget, runSimulationTick]);
+  const interval = setInterval(() => {
+    if (useRealWeatherMode && hourlyForecast) {
+      // Use REAL weather
+      runSimulationTick(sunIntensity, conservationTarget, hourlyForecast, currentHour);
+    } else {
+      // Fallback to simulated
+      runSimulationTick(sunIntensity, conservationTarget, null, currentHour);
+    }
+    
+    currentHour = (currentHour + 1) % 24; // Loop hours 0-23
+  }, 800);
+
+  return () => clearInterval(interval);
+}, [isSimulating, sunIntensity, conservationTarget, useRealWeatherMode, weatherData, runSimulationTick, getHourlyForecast]);
 
   const handleReset = () => {
     reset();
@@ -291,6 +316,43 @@ export default function App() {
               <Settings2 className="w-3.5 h-3.5" /> Simulation Config
             </h3>
             
+          {/* Weather Mode Toggle */}
+<div className="space-y-2 mb-4">
+  <label className="flex items-center gap-2 text-xs font-mono text-foreground">
+    <input
+      type="checkbox"
+      checked={useRealWeatherMode}
+      onChange={(e) => {
+        if (e.target.checked) {
+          requestLocationAndWeather(); // Requests GPS & fetches weather
+        } else {
+          
+        }
+      }}
+      className="w-4 h-4"
+    />
+    Use Real Weather Data
+  </label>
+  
+  {weatherLoading && <div className="text-[10px] text-primary">Loading weather...</div>}
+  
+  {weatherError && (
+    <div className="text-[10px] text-red-500">
+      ⚠️ {weatherError}
+    </div>
+  )}
+  
+  {location && (
+    <div className="text-[10px] text-muted-foreground space-y-1">
+      <div> {location.latitude}, {location.longitude}</div>
+      {lastFetch && <div>Updated: {lastFetch.toLocaleTimeString()}</div>}
+    </div>
+  )}
+</div>
+
+{/* Divider */}
+<div className="w-full h-px bg-border/50 my-4" />
+
             <div className="space-y-5 bg-[#050505] p-5 rounded border border-border">
               <div className="space-y-2">
                 <div className="flex justify-between items-center text-xs">
