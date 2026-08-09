@@ -1,11 +1,9 @@
 export class SimulationError extends Error {
-  constructor(
-    message: string,
-    public code: string,
-    public severity: 'low' | 'medium' | 'high'
-  ) {
+  constructor(message, code, severity) {
     super(message);
     this.name = 'SimulationError';
+    this.code = code;
+    this.severity = severity;
   }
 }
 
@@ -15,9 +13,9 @@ export const ERROR_CODES = {
   INVALID_PARAMS: 'INVALID_PARAMS',
   RENDER_FAILURE: '3D_RENDER_FAILURE',
   STATE_CORRUPTION: 'STATE_CORRUPTION',
-} as const;
+};
 
-export const handleError = (error: unknown) => {
+export const handleError = (error) => {
   if (error instanceof SimulationError) {
     console.error(`[${error.code}] ${error.message}`);
     return {
@@ -27,12 +25,12 @@ export const handleError = (error: unknown) => {
       timestamp: new Date().toISOString(),
     };
   }
-  
+
   console.error('Unexpected error:', error);
   return {
     message: 'An unexpected error occurred',
     code: 'UNKNOWN_ERROR',
-    severity: 'high' as const,
+    severity: 'high',
     timestamp: new Date().toISOString(),
   };
 };
