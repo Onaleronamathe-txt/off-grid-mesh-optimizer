@@ -7,8 +7,7 @@ import { OrbitControls, Html, Grid, Line } from '@react-three/drei';
 import * as THREE from 'three';
 import { useSimulation } from '@/hooks/useSimulation.js';
 import { useRealWeather } from '@/hooks/useRealWeather.js';
-
-
+import SimulationDashboard from '@/components/SimulationDashboard.jsx';
 
 function cn(...inputs) {
   return twMerge(clsx(inputs));
@@ -186,6 +185,8 @@ export default function App() {
     runSimulationTick,
     validateNodeCount,
     reset,
+    powerTransfers,
+    sheddingStatus,
   } = useSimulation();
 
   const {
@@ -229,6 +230,13 @@ export default function App() {
           status,
           is_online: true,
           devices_on: Math.floor(Math.random() * 6) + 1,
+          x: Math.cos((i / nodeCount) * Math.PI * 2) * 5,
+          y: 0,
+          z: Math.sin((i / nodeCount) * Math.PI * 2) * 5,
+          temperature: 25,
+          cloudCover: 0.3,
+          identifiedAppliances: [],
+          sheddingActive: false,
         };
       });
       setNodes(newNodes);
@@ -237,26 +245,24 @@ export default function App() {
     }
   }, [nodeCount, validateNodeCount, setNodes, setError]);
 
- useEffect(() => {
-  if (!isSimulating) return;
+  useEffect(() => {
+    if (!isSimulating) return;
 
-  let currentHour = 0;
-  const hourlyForecast = useRealWeatherMode && weatherData ? getHourlyForecast() : null;
+    let currentHour = 0;
+    const hourlyForecast = useRealWeatherMode && weatherData ? getHourlyForecast() : null;
 
-  const interval = setInterval(() => {
-    if (useRealWeatherMode && hourlyForecast) {
-      // Use REAL weather
-      runSimulationTick(sunIntensity, conservationTarget, hourlyForecast, currentHour);
-    } else {
-      // Fallback to simulated
-      runSimulationTick(sunIntensity, conservationTarget, null, currentHour);
-    }
-    
-    currentHour = (currentHour + 1) % 24; // Loop hours 0-23
-  }, 800);
+    const interval = setInterval(() => {
+      if (useRealWeatherMode && hourlyForecast) {
+        runSimulationTick(sunIntensity, conservationTarget, hourlyForecast, currentHour);
+      } else {
+        runSimulationTick(sunIntensity, conservationTarget, null, currentHour);
+      }
+      
+      currentHour = (currentHour + 1) % 24;
+    }, 800);
 
-  return () => clearInterval(interval);
-}, [isSimulating, sunIntensity, conservationTarget, useRealWeatherMode, weatherData, runSimulationTick, getHourlyForecast]);
+    return () => clearInterval(interval);
+  }, [isSimulating, sunIntensity, conservationTarget, useRealWeatherMode, weatherData, runSimulationTick, getHourlyForecast]);
 
   const handleReset = () => {
     reset();
@@ -311,49 +317,58 @@ export default function App() {
         </div>
 
         <div className="flex-1 overflow-y-auto p-6 space-y-8 scrollbar-hide">
+          
+          {/* Simulation Dashboard Widget */}
+          <section>
+            <SimulationDashboard 
+              nodes={nodes}
+              transfers={powerTransfers}
+              sheddingStatus={sheddingStatus}
+            />
+          </section>
+
+          {/* Weather & Simulation Config */}
           <section className="space-y-4">
             <h3 className="font-sans text-[11px] font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-2">
-              <Settings2 className="w-3.5 h-3.5" /> Simulation Config
+              <Settings2 className="w-3.5 h-3.5" /> Configuration
             </h3>
             
-          {/* Weather Mode Toggle */}
-<div className="space-y-2 mb-4">
-  <label className="flex items-center gap-2 text-xs font-mono text-foreground">
-    <input
-      type="checkbox"
-      checked={useRealWeatherMode}
-      onChange={(e) => {
-        if (e.target.checked) {
-          requestLocationAndWeather(); // Requests GPS & fetches weather
-        } else {
-          
-        }
-      }}
-      className="w-4 h-4"
-    />
-    Use Real Weather Data
-  </label>
-  
-  {weatherLoading && <div className="text-[10px] text-primary">Loading weather...</div>}
-  
-  {weatherError && (
-    <div className="text-[10px] text-red-500">
-      ⚠️ {weatherError}
-    </div>
-  )}
-  
-  {location && (
-    <div className="text-[10px] text-muted-foreground space-y-1">
-      <div> {location.latitude}, {location.longitude}</div>
-      {lastFetch && <div>Updated: {lastFetch.toLocaleTimeString()}</div>}
-    </div>
-  )}
-</div>
-
-{/* Divider */}
-<div className="w-full h-px bg-border/50 my-4" />
-
             <div className="space-y-5 bg-[#050505] p-5 rounded border border-border">
+              
+              {/* Weather Mode Toggle */}
+              <div className="space-y-2">
+                <label className="flex items-center gap-2 text-xs font-mono text-foreground">
+                  <input
+                    type="checkbox"
+                    checked={useRealWeatherMode}
+                    onChange={(e) => {
+                      if (e.target.checked) {
+                        requestLocationAndWeather();
+                      }
+                    }}
+                    className="w-4 h-4"
+                  />
+                  Use Real Weather Data
+                </label>
+                
+                {weatherLoading && <div className="text-[10px] text-primary">Loading weather...</div>}
+                
+                {weatherError && (
+                  <div className="text-[10px] text-red-500">
+                    ⚠️ {weatherError}
+                  </div>
+                )}
+                
+                {location && (
+                  <div className="text-[10px] text-muted-foreground space-y-1">
+                    <div>📍 {location.latitude}, {location.longitude}</div>
+                    {lastFetch && <div>Updated: {lastFetch.toLocaleTimeString()}</div>}
+                  </div>
+                )}
+              </div>
+
+              <div className="w-full h-px bg-border/50 my-4" />
+
               <div className="space-y-2">
                 <div className="flex justify-between items-center text-xs">
                   <label className="text-foreground">Number of Nodes</label>
@@ -379,8 +394,6 @@ export default function App() {
                   className="w-full accent-primary h-1 bg-muted rounded appearance-none cursor-pointer disabled:opacity-50"
                 />
               </div>
-
-              <div className="w-full h-px bg-border/50 my-4" />
 
               <div className="space-y-2">
                 <div className="flex justify-between items-center text-xs">
@@ -429,6 +442,7 @@ export default function App() {
             </div>
           </section>
 
+          {/* Diagnostics */}
           <section className="space-y-3">
             <h3 className="font-sans text-[11px] font-bold uppercase tracking-wider text-muted-foreground">Diagnostics</h3>
             <div className="space-y-2">
@@ -483,6 +497,7 @@ export default function App() {
               ))}
             </div>
           </section>
+
         </div>
       </aside>
 
