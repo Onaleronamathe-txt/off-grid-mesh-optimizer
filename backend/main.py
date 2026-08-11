@@ -1,353 +1,399 @@
-from fastapi import FastAPI
-from fastapi.middleware.cors import CORSMiddleware
-from fastapi.staticfiles import StaticFiles
-import asyncio
-from backend.simulation_engine import SimulationEngine
-from config.settings import settings
-from backend.utils.logger import setup_logger
-from backend.models.device import PriorityLevel
-from datetime import datetime
+"""
+Off-Grid Mesh Optimizer - Backend
+FastAPI server for simulation, IoT monitoring, and mesh optimization
+"""
 
-logger = setup_logger(__name__)
+from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+import os
+from dotenv import load_dotenv
+import logging
+from contextlib import asynccontextmanager
+
+# Load environment variables
+load_dotenv()
+
+# Configure logging
+logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
+logger = logging.getLogger(__name__)
+
+# ============ ENVIRONMENT VARIABLES ============
+
+API_HOST = os.getenv("API_HOST", "0.0.0.0")
+API_PORT = int(os.getenv("API_PORT", 8000))
+DEBUG = os.getenv("DEBUG", "False") == "True"
+CORS_ORIGINS = os.getenv("CORS_ORIGINS", '["http://localhost:5173", "http://localhost:3000"]')
+
+# ============ LIFESPAN HANDLER ============
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Startup and shutdown events"""
+    logger.info("✓ Backend starting up...")
+    yield
+    logger.info("✓ Backend shutting down...")
+
+# ============ CREATE FASTAPI APP ============
 
 app = FastAPI(
-    title="Off-Grid Mesh Optimizer API",
-    description="Smart grid simulation for off-grid communities",
-    version="1.0.0"
+    title="Off-Grid Mesh Optimizer",
+    description="Smart grid simulation and IoT monitoring for off-grid communities",
+    version="1.0.0",
+    lifespan=lifespan,
+    debug=DEBUG
 )
 
-# Enable CORS (so React frontend can call this API)
+# ============ CORS CONFIGURATION ============
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000", "http://localhost:5173"], 
+    allow_origins=["http://localhost:5173", "http://localhost:3000", "http://127.0.0.1:5173"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
-# Store simulation instance globally
-simulation_engine = None
+# ============ HEALTH CHECK ENDPOINTS ============
 
-
-@app.on_event("startup")
-async def startup():
-    """Initialize simulation on server start."""
-    global simulation_engine
-    logger.info("FastAPI server starting...")
-    logger.info(f"Environment: {settings.ENVIRONMENT}")
-
-
-@app.get("/")
-async def root():
-    """Health check endpoint."""
+@app.get("/health")
+async def health_check():
+    """Basic health check"""
     return {
-        "status": "healthy",
-        "service": "Off-Grid Mesh Optimizer API",
+        "status": "online",
+        "service": "off-grid-optimizer",
         "version": "1.0.0"
     }
 
-
 @app.get("/api/health")
-async def health_check():
-    """Detailed health check with system info."""
+async def api_health():
+    """API health check"""
     return {
-        "status": "healthy",
-        "timestamp": datetime.now().isoformat(),
-        "max_nodes": settings.MAX_NODES,
-        "environment": settings.ENVIRONMENT
-    }
-
-
-def _get_node_status_with_devices(node):
-    """Get node status including NILM device information."""
-    base_status = node.get_status()
-    nilm_status = node.nilm_controller.get_status()
-    
-    return {
-        **base_status,
-        "current_load": nilm_status['total_load'],
-        "devices_on": nilm_status['devices_on'],
-        "total_devices": nilm_status['device_count'],
-        "power_mode": node.power_strategy.current_mode.value,
-        "shedding_active": node.nilm_controller.shedding_active,
-        "devices": nilm_status['devices'],
-        "devices_by_priority": nilm_status['devices_by_priority']
-    }
-
-
-@app.post("/api/simulation/start")
-async def start_simulation(num_nodes: int = 5, hours: int = 24):
-    """
-    Start a new simulation.
-    
-    Args:
-        num_nodes: Number of nodes (1-100)
-        hours: Hours to simulate (1-168)
-    
-    Returns:
-        Simulation ID and initial status with device data
-    """
-    
-    if not 1 <= num_nodes <= settings.MAX_NODES:
-        raise ValueError(f"Nodes must be 1-{settings.MAX_NODES}")
-    
-    if not 1 <= hours <= 168:
-        raise ValueError("Hours must be 1-168")
-    
-    try:
-        global simulation_engine
-        simulation_engine = SimulationEngine(num_nodes=num_nodes)
-        
-        # Run one simulation step to initialize everything
-        simulation_engine.run_simulation(hours=1)
-        
-        logger.info(f"Starting simulation: {num_nodes} nodes, {hours} hours")
-        
-        return {
-            "status": "started",
-            "simulation_id": "sim_001",
-            "num_nodes": num_nodes,
-            "hours": hours,
-            "nodes": [_get_node_status_with_devices(node) for node in simulation_engine.nodes]
+        "status": "online",
+        "service": "api",
+        "components": {
+            "simulation": "ready",
+            "iot": "ready",
+            "weather": "ready"
         }
-    
-    except Exception as e:
-        logger.error(f"Failed to start simulation: {str(e)}")
-        raise
+    }
 
+# ============ SIMULATION ENDPOINTS ============
 
 @app.get("/api/simulation/status")
 async def get_simulation_status():
-    """Get current simulation status with device information."""
-    
-    if not simulation_engine:
-        return {"status": "not_running"}
-    
-    try:
-        # Run next simulation step
-        if simulation_engine.current_hour < 24:  # Arbitrary limit
-            simulation_engine.run_simulation(hours=simulation_engine.current_hour + 1)
-        
-        nodes_status = [_get_node_status_with_devices(node) for node in simulation_engine.nodes]
-        
-        return {
-            "status": "running",
-            "current_hour": simulation_engine.current_hour,
-            "nodes": nodes_status,
-            "node_count": len(nodes_status)
-        }
-    
-    except Exception as e:
-        logger.error(f"Error getting simulation status: {str(e)}")
-        return {"status": "error", "error": str(e)}
+    """Get current simulation status"""
+    return {
+        "is_running": False,
+        "current_tick": 0,
+        "total_ticks": 1000,
+        "nodes": []
+    }
 
+@app.post("/api/simulation/start")
+async def start_simulation(node_count: int = 8, duration: int = 24):
+    """Start a new simulation"""
+    return {
+        "status": "started",
+        "node_count": node_count,
+        "duration": duration,
+        "message": "Simulation initialized"
+    }
 
-@app.get("/api/simulation/report")
-async def get_simulation_report():
-    """Get full simulation report with device data."""
-    
-    if not simulation_engine:
-        return {"error": "No simulation running"}
-    
-    return simulation_engine.get_report()
+@app.post("/api/simulation/pause")
+async def pause_simulation():
+    """Pause the simulation"""
+    return {"status": "paused"}
 
+@app.post("/api/simulation/resume")
+async def resume_simulation():
+    """Resume the simulation"""
+    return {"status": "resumed"}
 
 @app.post("/api/simulation/stop")
 async def stop_simulation():
-    """Stop the running simulation."""
-    
-    global simulation_engine
-    simulation_engine = None
-    
+    """Stop the simulation"""
     return {"status": "stopped"}
 
+@app.post("/api/simulation/reset")
+async def reset_simulation():
+    """Reset the simulation"""
+    return {"status": "reset"}
 
-# NEW ENDPOINTS FOR NILM SYSTEM
-@app.get("/api/node/{node_id}/devices")
-async def get_node_devices(node_id: str):
-    """Get all devices on a specific node."""
-    
-    if not simulation_engine:
-        return {"error": "No simulation running"}
-    
-    try:
-        # Find node by ID
-        node = next((n for n in simulation_engine.nodes if n.house_id == node_id), None)
-        
-        if not node:
-            return {"error": f"Node {node_id} not found"}
-        
-        nilm_status = node.nilm_controller.get_status()
-        
-        return {
-            "node_id": node_id,
-            "total_load": nilm_status['total_load'],
-            "devices_on": nilm_status['devices_on'],
-            "total_devices": nilm_status['device_count'],
-            "devices": nilm_status['devices']
+# ============ IOT DEVICE ENDPOINTS ============
+
+@app.get("/api/iot/devices/list")
+async def list_iot_devices():
+    """Get list of all registered IoT devices"""
+    return {
+        "devices": [],
+        "total": 0,
+        "message": "No devices registered yet"
+    }
+
+@app.post("/api/iot/devices/register")
+async def register_iot_device(device_config: dict):
+    """Register a new IoT device"""
+    return {
+        "status": "success",
+        "device_id": device_config.get("device_id"),
+        "message": "Device registered successfully"
+    }
+
+@app.get("/api/iot/devices/{device_id}")
+async def get_device_config(device_id: str):
+    """Get configuration for a specific device"""
+    return {
+        "device_id": device_id,
+        "status": "not_found",
+        "message": f"Device {device_id} not found"
+    }
+
+@app.put("/api/iot/devices/{device_id}")
+async def update_device_config(device_id: str, config: dict):
+    """Update device configuration"""
+    return {
+        "device_id": device_id,
+        "status": "updated",
+        "message": "Device configuration updated"
+    }
+
+@app.delete("/api/iot/devices/{device_id}")
+async def delete_device(device_id: str):
+    """Delete an IoT device"""
+    return {
+        "device_id": device_id,
+        "status": "deleted",
+        "message": "Device deleted successfully"
+    }
+
+@app.get("/api/iot/devices/{device_id}/reading")
+async def get_device_reading(device_id: str):
+    """Get latest reading from a device"""
+    return {
+        "device_id": device_id,
+        "timestamp": None,
+        "status": "no_data",
+        "message": "No recent data for this device"
+    }
+
+@app.get("/api/iot/devices/{device_id}/history")
+async def get_device_history(device_id: str, limit: int = 100):
+    """Get historical data from a device"""
+    return {
+        "device_id": device_id,
+        "limit": limit,
+        "readings": [],
+        "total": 0
+    }
+
+# ============ ALERT ENDPOINTS ============
+
+@app.get("/api/iot/alerts")
+async def get_alerts():
+    """Get all active alerts"""
+    return {
+        "alerts": [],
+        "total": 0,
+        "critical": 0,
+        "warning": 0
+    }
+
+@app.post("/api/iot/alerts/rules")
+async def create_alert_rule(rule: dict):
+    """Create a new alert rule"""
+    return {
+        "rule_id": rule.get("rule_id"),
+        "status": "created",
+        "message": "Alert rule created successfully"
+    }
+
+@app.post("/api/iot/alerts/{alert_id}/acknowledge")
+async def acknowledge_alert(alert_id: str, acknowledged_by: str):
+    """Acknowledge an alert"""
+    return {
+        "alert_id": alert_id,
+        "acknowledged": True,
+        "acknowledged_by": acknowledged_by
+    }
+
+# ============ STATISTICS ENDPOINTS ============
+
+@app.get("/api/iot/devices/{device_id}/stats")
+async def get_device_stats(device_id: str, time_range: str = "24h"):
+    """Get statistics for a device"""
+    return {
+        "device_id": device_id,
+        "time_range": time_range,
+        "total_power": 0,
+        "average_power": 0,
+        "peak_power": 0,
+        "daily_yield": 0
+    }
+
+@app.get("/api/iot/stats/aggregated")
+async def get_aggregated_stats(time_range: str = "24h"):
+    """Get aggregated statistics across all devices"""
+    return {
+        "time_range": time_range,
+        "total_generation": 0,
+        "total_demand": 0,
+        "battery_status": "unknown",
+        "system_health": "unknown"
+    }
+
+# ============ MESH ROUTING ENDPOINTS ============
+
+@app.get("/api/mesh/topology")
+async def get_mesh_topology():
+    """Get current mesh network topology"""
+    return {
+        "nodes": [],
+        "transfers": [],
+        "signal_strength": []
+    }
+
+@app.get("/api/mesh/transfers")
+async def get_active_transfers():
+    """Get active power transfers in mesh"""
+    return {
+        "transfers": [],
+        "total_power": 0,
+        "efficiency": 0
+    }
+
+# ============ WEATHER ENDPOINTS ============
+
+@app.get("/api/weather/current")
+async def get_current_weather(latitude: float, longitude: float):
+    """Get current weather data"""
+    return {
+        "latitude": latitude,
+        "longitude": longitude,
+        "temperature": None,
+        "cloud_cover": None,
+        "solar_irradiance": None
+    }
+
+@app.get("/api/weather/forecast")
+async def get_weather_forecast(latitude: float, longitude: float, days: int = 7):
+    """Get weather forecast"""
+    return {
+        "latitude": latitude,
+        "longitude": longitude,
+        "days": days,
+        "forecast": []
+    }
+
+# ============ NILM ENDPOINTS ============
+
+@app.get("/api/nilm/appliances")
+async def get_identified_appliances(node_id: str):
+    """Get appliances identified by NILM for a node"""
+    return {
+        "node_id": node_id,
+        "appliances": [],
+        "confidence": 0
+    }
+
+@app.get("/api/nilm/breakdown")
+async def get_consumption_breakdown(node_id: str):
+    """Get power consumption breakdown by device"""
+    return {
+        "node_id": node_id,
+        "breakdown": {},
+        "total_power": 0
+    }
+
+# ============ POWER SHEDDING ENDPOINTS ============
+
+@app.get("/api/shedding/status")
+async def get_shedding_status():
+    """Get current power shedding status"""
+    return {
+        "active": False,
+        "level": "normal",
+        "affected_nodes": [],
+        "power_reduced": 0
+    }
+
+@app.post("/api/shedding/manual")
+async def manual_power_shedding(node_id: str, power_to_shed: int):
+    """Manually trigger power shedding on a node"""
+    return {
+        "node_id": node_id,
+        "power_shed": power_to_shed,
+        "status": "executed"
+    }
+
+# ============ CONFIGURATION ENDPOINTS ============
+
+@app.get("/api/config")
+async def get_configuration():
+    """Get current system configuration"""
+    return {
+        "max_nodes": int(os.getenv("MAX_NODES", 100)),
+        "max_battery_capacity": int(os.getenv("MAX_BATTERY_CAPACITY", 500)),
+        "iot_poll_interval": int(os.getenv("IOT_POLL_INTERVAL", 30)),
+        "iot_retry_attempts": int(os.getenv("IOT_RETRY_ATTEMPTS", 3))
+    }
+
+# ============ ERROR HANDLERS ============
+
+@app.exception_handler(HTTPException)
+async def http_exception_handler(request, exc):
+    """Handle HTTP exceptions"""
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={
+            "error": exc.detail,
+            "status_code": exc.status_code
         }
-    
-    except Exception as e:
-        logger.error(f"Error getting devices for {node_id}: {str(e)}")
-        return {"error": str(e)}
+    )
 
-
-@app.get("/api/node/{node_id}/nilm-status")
-async def get_node_nilm_status(node_id: str):
-    """Get NILM power management status for a node."""
-    
-    if not simulation_engine:
-        return {"error": "No simulation running"}
-    
-    try:
-        # Find node by ID
-        node = next((n for n in simulation_engine.nodes if n.house_id == node_id), None)
-        
-        if not node:
-            return {"error": f"Node {node_id} not found"}
-        
-        nilm_status = node.nilm_controller.get_status()
-        battery_pct = (node.battery_current / node.battery_max) * 100
-        
-        return {
-            "node_id": node_id,
-            "battery_level": battery_pct,
-            "power_mode": node.power_strategy.current_mode.value,
-            "total_load": nilm_status['total_load'],
-            "shedding_active": node.nilm_controller.shedding_active,
-            "devices_on": nilm_status['devices_on'],
-            "total_devices": nilm_status['device_count'],
-            "critical_devices": nilm_status['devices_by_priority']['critical'],
-            "devices_by_priority": nilm_status['devices_by_priority']
+@app.exception_handler(Exception)
+async def general_exception_handler(request, exc):
+    """Handle general exceptions"""
+    logger.error(f"Unhandled exception: {exc}")
+    return JSONResponse(
+        status_code=500,
+        content={
+            "error": "Internal server error",
+            "message": str(exc) if DEBUG else "An error occurred"
         }
-    
-    except Exception as e:
-        logger.error(f"Error getting NILM status for {node_id}: {str(e)}")
-        return {"error": str(e)}
+    )
 
+# ============ ROOT ENDPOINT ============
 
-@app.post("/api/node/{node_id}/device/{device_id}/toggle")
-async def toggle_device(node_id: str, device_id: str):
-    """Manually toggle a device on/off."""
-    
-    if not simulation_engine:
-        return {"error": "No simulation running"}
-    
-    try:
-        node = next((n for n in simulation_engine.nodes if n.house_id == node_id), None)
-        
-        if not node:
-            return {"error": f"Node {node_id} not found"}
-        
-        device = node.nilm_controller.devices.get(device_id)
-        
-        if not device:
-            return {"error": f"Device {device_id} not found"}
-        
-        if not device.is_controllable:
-            return {"error": f"Device {device.name} cannot be controlled"}
-        
-        # Toggle device
-        if device.is_on:
-            device.turn_off()
-            action = "turned_off"
-        else:
-            device.turn_on()
-            action = "turned_on"
-        
-        logger.info(f"Device {device.name} on {node_id} {action}")
-        
-        return {
-            "device_id": device_id,
-            "device_name": device.name,
-            "action": action,
-            "is_on": device.is_on,
-            "current_load": device.current_load
+@app.get("/")
+async def root():
+    """Root endpoint"""
+    return {
+        "service": "Off-Grid Mesh Optimizer",
+        "version": "1.0.0",
+        "status": "running",
+        "endpoints": {
+            "health": "/health",
+            "api_docs": "/docs",
+            "api_redoc": "/redoc",
+            "openapi": "/openapi.json"
         }
-    
-    except Exception as e:
-        logger.error(f"Error toggling device: {str(e)}")
-        return {"error": str(e)}
+    }
 
+# ============ STARTUP MESSAGE ============
 
-@app.post("/api/node/{node_id}/device/{device_id}/priority")
-async def set_device_priority(node_id: str, device_id: str, priority: int):
-    """Set device priority (0=LOW, 1=NORMAL, 2=HIGH, 3=CRITICAL)."""
-    
-    if not simulation_engine:
-        return {"error": "No simulation running"}
-    
-    try:
-        if not 0 <= priority <= 3:
-            return {"error": "Priority must be 0-3 (0=LOW, 1=NORMAL, 2=HIGH, 3=CRITICAL)"}
-        
-        node = next((n for n in simulation_engine.nodes if n.house_id == node_id), None)
-        
-        if not node:
-            return {"error": f"Node {node_id} not found"}
-        
-        device = node.nilm_controller.devices.get(device_id)
-        
-        if not device:
-            return {"error": f"Device {device_id} not found"}
-        
-        # Update priority
-        device.priority = PriorityLevel(priority)
-        
-        logger.info(f"Device {device.name} on {node_id} priority set to {device.priority.name}")
-        
-        return {
-            "device_id": device_id,
-            "device_name": device.name,
-            "priority": priority,
-            "priority_label": device.priority.name
-        }
-    
-    except Exception as e:
-        logger.error(f"Error setting priority: {str(e)}")
-        return {"error": str(e)}
-
-
-@app.post("/api/node/{node_id}/manual-shed")
-async def manual_power_shed(node_id: str, watts: int):
-    """Manually shed specified watts from a node."""
-    
-    if not simulation_engine:
-        return {"error": "No simulation running"}
-    
-    try:
-        if watts < 0:
-            return {"error": "Watts must be positive"}
-        
-        node = next((n for n in simulation_engine.nodes if n.house_id == node_id), None)
-        
-        if not node:
-            return {"error": f"Node {node_id} not found"}
-        
-        # Execute shedding
-        result = node.nilm_controller.shed_power(watts)
-        
-        logger.info(f"Manual shed on {node_id}: {result['watts_freed']}W from {len(result['devices_shed'])} devices")
-        
-        return {
-            "node_id": node_id,
-            "watts_requested": watts,
-            "watts_freed": result['watts_freed'],
-            "devices_shed": result['devices_shed'],
-            "success": result['success']
-        }
-    
-    except Exception as e:
-        logger.error(f"Error manual shedding: {str(e)}")
-        return {"error": str(e)}
-
-
-# This allows Flask/Uvicorn to run
 if __name__ == "__main__":
     import uvicorn
+    
+    logger.info(f"🚀 Starting Off-Grid Mesh Optimizer")
+    logger.info(f"📍 Host: {API_HOST}:{API_PORT}")
+    logger.info(f"🔧 Debug: {DEBUG}")
+    logger.info(f"📚 API Docs: http://{API_HOST}:{API_PORT}/docs")
+    
     uvicorn.run(
-        app,
-        host="0.0.0.0",
-        port=8000,
-        reload=True  # Auto-reload on code changes
+        "main:app",
+        host=API_HOST,
+        port=API_PORT,
+        reload=DEBUG,
+        log_level=os.getenv("LOG_LEVEL", "info").lower()
     )

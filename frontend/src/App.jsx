@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { Play, Pause, Zap, Activity, Settings2, RotateCcw, BatteryMedium, WifiOff, Sun, Box, MonitorSmartphone } from 'lucide-react';
+import { Play, Pause, Zap, Activity, Settings2, RotateCcw, BatteryMedium, WifiOff, Sun, Box, MonitorSmartphone, Wifi } from 'lucide-react';
 import { clsx } from 'clsx';
 import { twMerge } from 'tailwind-merge';
 import { Canvas, useFrame } from '@react-three/fiber';
@@ -8,6 +8,7 @@ import * as THREE from 'three';
 import { useSimulation } from '@/hooks/useSimulation.js';
 import { useRealWeather } from '@/hooks/useRealWeather.js';
 import SimulationDashboard from '@/components/SimulationDashboard.jsx';
+import iotService from '@/services/iotService.js';
 
 function cn(...inputs) {
   return twMerge(clsx(inputs));
@@ -200,11 +201,59 @@ export default function App() {
     getHourlyForecast
   } = useRealWeather();
 
+  // IoT State
+  const [iotDevices, setIotDevices] = useState([]);
+  const [iotLoading, setIotLoading] = useState(false);
+  const [iotError, setIotError] = useState(null);
+  const [backendOnline, setBackendOnline] = useState(false);
+
   const [nodeCount, setNodeCount] = useState(8);
   const [simDuration, setSimDuration] = useState(24);
   const [conservationTarget, setConservationTarget] = useState(40);
   const [sunIntensity, setSunIntensity] = useState(0.8);
   const [activeNode, setActiveNode] = useState(null);
+
+  // Check backend health on mount
+  useEffect(() => {
+    const checkBackend = async () => {
+      try {
+        const health = await iotService.healthCheck();
+        setBackendOnline(health.status === 'online');
+      } catch (err) {
+        setBackendOnline(false);
+        console.error('Backend offline:', err);
+      }
+    };
+
+    checkBackend();
+    const interval = setInterval(checkBackend, 10000); // Check every 10 seconds
+    return () => clearInterval(interval);
+  }, []);
+
+  // Fetch IoT devices
+  useEffect(() => {
+    const fetchDevices = async () => {
+      if (!backendOnline) return;
+      
+      try {
+        setIotLoading(true);
+        const devices = await iotService.getDevices();
+        setIotDevices(devices.devices || []);
+      } catch (err) {
+        console.error('Failed to fetch IoT devices:', err);
+        setIotError('Failed to load IoT devices');
+      } finally {
+        setIotLoading(false);
+      }
+    };
+
+    if (backendOnline) {
+      fetchDevices();
+      // Fetch every 30 seconds
+      const interval = setInterval(fetchDevices, 30000);
+      return () => clearInterval(interval);
+    }
+  }, [backendOnline]);
 
   useEffect(() => {
     try {
@@ -298,6 +347,15 @@ export default function App() {
               <h1 className="font-sans text-xl font-bold tracking-tight text-foreground">Mesh Optimizer</h1>
               <p className="text-[10px] text-primary font-mono uppercase tracking-widest mt-0.5">Off-Grid Systems</p>
             </div>
+          </div>
+
+          {/* Backend Status */}
+          <div className={clsx(
+            'flex items-center gap-2 px-3 py-2 rounded text-[10px] font-mono',
+            backendOnline ? 'bg-green-500/10 text-green-400 border border-green-500/30' : 'bg-red-500/10 text-red-400 border border-red-500/30'
+          )}>
+            <Wifi className="w-3 h-3" />
+            <span>{backendOnline ? 'Backend Online' : 'Backend Offline'}</span>
           </div>
           
           <div className="grid grid-cols-3 gap-3">
@@ -441,6 +499,29 @@ export default function App() {
               </div>
             </div>
           </section>
+
+          {/* IoT Devices Section */}
+          {backendOnline && (
+            <section className="space-y-3">
+              <h3 className="font-sans text-[11px] font-bold uppercase tracking-wider text-muted-foreground">IoT Devices</h3>
+              {iotLoading ? (
+                <div className="text-[10px] text-muted-foreground">Loading devices...</div>
+              ) : iotError ? (
+                <div className="text-[10px] text-red-500">{iotError}</div>
+              ) : iotDevices.length === 0 ? (
+                <div className="text-[10px] text-muted-foreground">No IoT devices registered</div>
+              ) : (
+                <div className="space-y-2 max-h-48 overflow-y-auto">
+                  {iotDevices.map((device) => (
+                    <div key={device.device_id} className="bg-[#050505] p-2 rounded border border-border/30 text-[9px]">
+                      <div className="font-mono font-bold text-primary">{device.device_id}</div>
+                      <div className="text-muted-foreground text-[8px]">{device.device_type}</div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          )}
 
           {/* Diagnostics */}
           <section className="space-y-3">
