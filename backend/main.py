@@ -23,7 +23,7 @@ logger = logging.getLogger(__name__)
 API_HOST = os.getenv("API_HOST", "0.0.0.0")
 API_PORT = int(os.getenv("API_PORT", 8000))
 DEBUG = os.getenv("DEBUG", "False") == "True"
-CORS_ORIGINS = os.getenv("CORS_ORIGINS", '["http://localhost:5173", "http://localhost:3000"]')
+CORS_ORIGINS = os.getenv("CORS_ORIGINS", '["http://localhost:5173", "http://localhost:5174", "http://localhost:3000"]')
 
 # ============ LIFESPAN HANDLER ============
 
@@ -48,11 +48,217 @@ app = FastAPI(
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173", "http://localhost:3000", "http://127.0.0.1:5173"],
+    allow_origins=[
+        "http://localhost:5173",
+        "http://localhost:5174",
+        "http://localhost:3000",
+        "http://127.0.0.1:5173",
+        "http://127.0.0.1:5174",
+        "http://127.0.0.1:3000"
+    ],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# ============ IOT SERVICE IMPORTS & SETUP ============
+
+import asyncio
+from datetime import datetime
+from typing import Dict, Optional, List
+from pydantic import BaseModel, Field, validator
+from enum import Enum
+import aiohttp
+
+# ============ IOT DATA MODELS ============
+
+class DeviceType(str, Enum):
+    """Supported IoT device types"""
+    VICTRON_BMV = "victron_bmv"
+    VICTRON_MPPT = "victron_mppt"
+    VICTRON_MULTIPLUS = "victron_multiplus"
+    SOLAREDGE_INVERTER = "solaredge_inverter"
+    SHELLY_RELAY = "shelly_relay"
+    MODBUS_RTU = "modbus_rtu"
+    MODBUS_TCP = "modbus_tcp"
+    GENERIC_SENSOR = "generic_sensor"
+
+class DeviceStatus(str, Enum):
+    """Device connection status"""
+    ONLINE = "online"
+    OFFLINE = "offline"
+    ERROR = "error"
+    INITIALIZING = "initializing"
+
+class AlertSeverity(str, Enum):
+    """Alert severity levels"""
+    INFO = "info"
+    WARNING = "warning"
+    CRITICAL = "critical"
+    EMERGENCY = "emergency"
+
+class BatteryReading(BaseModel):
+    """Battery Monitor Data"""
+    voltage: float = Field(..., ge=0, le=1000)
+    current: float
+    power: float
+    soc: float = Field(..., ge=0, le=100)
+    temperature: Optional[float] = None
+    time_to_go: Optional[int] = None
+    consumed_ah: Optional[float] = None
+    health: Optional[float] = None
+
+class SolarReading(BaseModel):
+    """Solar Charger/Inverter Data"""
+    voltage: float = Field(..., ge=0)
+    current: float = Field(..., ge=0)
+    power: float = Field(..., ge=0)
+    panel_voltage: Optional[float] = None
+    panel_power: Optional[float] = None
+    daily_yield: Optional[float] = None
+    efficiency: Optional[float] = None
+
+class LoadReading(BaseModel):
+    """AC Load/Consumption Data"""
+    voltage: float = Field(..., ge=0)
+    current: float = Field(..., ge=0)
+    power: float = Field(..., ge=0)
+    power_factor: Optional[float] = None
+    apparent_power: Optional[float] = None
+    reactive_power: Optional[float] = None
+
+class ShellyDeviceReading(BaseModel):
+    """Shelly Smart Relay Data"""
+    device_id: str
+    output: bool
+    power: float = Field(..., ge=0)
+    voltage: float = Field(..., ge=0)
+    current: float = Field(..., ge=0)
+    power_factor: float = Field(..., ge=0, le=1)
+    temperature: float
+    total_energy: float = Field(..., ge=0)
+    total_returned: float = Field(..., ge=0)
+    load_type: str
+    estimated_device: str
+
+class DeviceReading(BaseModel):
+    """Master structure for any IoT device reading"""
+    device_id: str
+    device_type: DeviceType
+    timestamp: datetime = Field(default_factory=datetime.utcnow)
+    status: DeviceStatus = DeviceStatus.ONLINE
+    battery: Optional[BatteryReading] = None
+    solar: Optional[SolarReading] = None
+    inverter: Optional[dict] = None
+    load: Optional[LoadReading] = None
+    shelly: Optional[ShellyDeviceReading] = None
+    location: Optional[str] = None
+    mesh_node_id: Optional[str] = None
+    raw_data: Optional[Dict] = None
+    error_message: Optional[str] = None
+
+class VictronConfig(BaseModel):
+    """Victron VRM API Configuration"""
+    vrm_portal_id: str
+    vrm_auth_token: str
+    poll_interval: int = Field(default=30, ge=5, le=3600)
+
+class SolarEdgeConfig(BaseModel):
+    """SolarEdge API Configuration"""
+    site_id: str
+    api_key: str
+    poll_interval: int = Field(default=300, ge=60, le=3600)
+
+class ShellyConfig(BaseModel):
+    """Shelly Device Configuration"""
+    device_id: str
+    ip_address: str
+    username: Optional[str] = None
+    password: Optional[str] = None
+    poll_interval: int = Field(default=10, ge=5, le=300)
+
+class DeviceConfig(BaseModel):
+    """Master device configuration"""
+    device_id: str
+    device_type: DeviceType
+    enabled: bool = Field(default=True)
+    location: Optional[str] = None
+    mesh_node_id: Optional[str] = None
+    victron: Optional[VictronConfig] = None
+    solaredge: Optional[SolarEdgeConfig] = None
+    shelly: Optional[ShellyConfig] = None
+    retry_attempts: int = Field(default=3, ge=1, le=10)
+    retry_delay: int = Field(default=5, ge=1, le=60)
+    timeout: int = Field(default=10, ge=5, le=60)
+
+class AlertRule(BaseModel):
+    """Define alert conditions"""
+    rule_id: str
+    device_id: str
+    condition: str
+    severity: AlertSeverity
+    message: str
+    enabled: bool = Field(default=True)
+
+class Alert(BaseModel):
+    """Generated alert instance"""
+    alert_id: str
+    rule_id: str
+    device_id: str
+    severity: AlertSeverity
+    message: str
+    triggered_at: datetime = Field(default_factory=datetime.utcnow)
+    resolved_at: Optional[datetime] = None
+    acknowledged: bool = False
+    acknowledged_by: Optional[str] = None
+
+# ============ IOT SERVICE MANAGER ============
+
+class IoTServiceManager:
+    """Central manager for all IoT devices"""
+    
+    def __init__(self):
+        self.devices: Dict = {}
+        self.readings: Dict = {}
+        self.alerts: List[Alert] = []
+        self.alert_rules: List[AlertRule] = []
+        self.polling_tasks: Dict = {}
+    
+    async def register_device(self, config: DeviceConfig) -> None:
+        """Register a new IoT device"""
+        device_id = config.device_id
+        self.devices[device_id] = config
+        logger.info(f"Device registered: {device_id}")
+    
+    async def start_polling(self, device_id: str) -> None:
+        """Start polling a device"""
+        if device_id not in self.devices:
+            raise ValueError(f"Device not registered: {device_id}")
+        
+        if device_id in self.polling_tasks:
+            logger.warning(f"Polling already running for {device_id}")
+            return
+        
+        logger.info(f"Polling started for {device_id}")
+    
+    async def stop_polling(self, device_id: str) -> None:
+        """Stop polling a device"""
+        if device_id in self.polling_tasks:
+            del self.polling_tasks[device_id]
+            logger.info(f"Polling stopped for {device_id}")
+    
+    def get_latest_readings(self) -> Dict:
+        """Get latest readings for all devices"""
+        return self.readings.copy()
+    
+    async def shutdown(self) -> None:
+        """Cleanup all resources"""
+        for device_id in list(self.polling_tasks.keys()):
+            await self.stop_polling(device_id)
+        logger.info("IoT Service Manager shutdown complete")
+
+# Global IoT manager instance
+iot_manager = IoTServiceManager()
 
 # ============ HEALTH CHECK ENDPOINTS ============
 
@@ -125,121 +331,186 @@ async def reset_simulation():
 @app.get("/api/iot/devices/list")
 async def list_iot_devices():
     """Get list of all registered IoT devices"""
+    devices_info = []
+    for device_id, config in iot_manager.devices.items():
+        latest_reading = iot_manager.readings.get(device_id)
+        devices_info.append({
+            "device_id": device_id,
+            "device_type": config.device_type,
+            "location": config.location,
+            "enabled": config.enabled,
+            "status": latest_reading.status if latest_reading else "unknown",
+            "last_reading": latest_reading.dict() if latest_reading else None
+        })
+    
     return {
-        "devices": [],
-        "total": 0,
-        "message": "No devices registered yet"
+        "total_devices": len(devices_info),
+        "devices": devices_info
     }
 
 @app.post("/api/iot/devices/register")
-async def register_iot_device(device_config: dict):
+async def register_iot_device(config: DeviceConfig):
     """Register a new IoT device"""
-    return {
-        "status": "success",
-        "device_id": device_config.get("device_id"),
-        "message": "Device registered successfully"
-    }
+    try:
+        await iot_manager.register_device(config)
+        
+        if config.enabled:
+            await iot_manager.start_polling(config.device_id)
+        
+        return {
+            "status": "registered",
+            "device_id": config.device_id,
+            "device_type": config.device_type,
+            "polling_enabled": config.enabled
+        }
+    except Exception as e:
+        logger.error(f"Device registration error: {str(e)}")
+        raise HTTPException(status_code=500, detail=str(e))
 
 @app.get("/api/iot/devices/{device_id}")
-async def get_device_config(device_id: str):
-    """Get configuration for a specific device"""
-    return {
-        "device_id": device_id,
-        "status": "not_found",
-        "message": f"Device {device_id} not found"
-    }
-
-@app.put("/api/iot/devices/{device_id}")
-async def update_device_config(device_id: str, config: dict):
-    """Update device configuration"""
-    return {
-        "device_id": device_id,
-        "status": "updated",
-        "message": "Device configuration updated"
-    }
-
-@app.delete("/api/iot/devices/{device_id}")
-async def delete_device(device_id: str):
-    """Delete an IoT device"""
-    return {
-        "device_id": device_id,
-        "status": "deleted",
-        "message": "Device deleted successfully"
-    }
-
-@app.get("/api/iot/devices/{device_id}/reading")
 async def get_device_reading(device_id: str):
-    """Get latest reading from a device"""
-    return {
-        "device_id": device_id,
-        "timestamp": None,
-        "status": "no_data",
-        "message": "No recent data for this device"
-    }
+    """Get latest reading for a device"""
+    if device_id not in iot_manager.devices:
+        raise HTTPException(status_code=404, detail="Device not found")
+    
+    reading = iot_manager.readings.get(device_id)
+    if not reading:
+        raise HTTPException(status_code=404, detail="No reading available yet")
+    
+    return reading
 
-@app.get("/api/iot/devices/{device_id}/history")
-async def get_device_history(device_id: str, limit: int = 100):
-    """Get historical data from a device"""
-    return {
-        "device_id": device_id,
-        "limit": limit,
-        "readings": [],
-        "total": 0
-    }
+@app.post("/api/iot/devices/{device_id}/polling/start")
+async def start_device_polling(device_id: str):
+    """Start polling a device"""
+    try:
+        if device_id not in iot_manager.devices:
+            raise HTTPException(status_code=404, detail="Device not found")
+        
+        await iot_manager.start_polling(device_id)
+        return {"status": "polling_started", "device_id": device_id}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+@app.post("/api/iot/devices/{device_id}/polling/stop")
+async def stop_device_polling(device_id: str):
+    """Stop polling a device"""
+    try:
+        if device_id not in iot_manager.devices:
+            raise HTTPException(status_code=404, detail="Device not found")
+        
+        await iot_manager.stop_polling(device_id)
+        return {"status": "polling_stopped", "device_id": device_id}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
 
 # ============ ALERT ENDPOINTS ============
 
-@app.get("/api/iot/alerts")
-async def get_alerts():
-    """Get all active alerts"""
+@app.get("/api/iot/alerts/active")
+async def get_active_alerts():
+    """Get all active (unresolved) alerts"""
+    active_alerts = [a for a in iot_manager.alerts if not a.resolved_at]
     return {
-        "alerts": [],
-        "total": 0,
-        "critical": 0,
-        "warning": 0
+        "total_active": len(active_alerts),
+        "alerts": [alert.dict() for alert in active_alerts]
     }
 
 @app.post("/api/iot/alerts/rules")
-async def create_alert_rule(rule: dict):
-    """Create a new alert rule"""
-    return {
-        "rule_id": rule.get("rule_id"),
-        "status": "created",
-        "message": "Alert rule created successfully"
-    }
+async def create_alert_rule(rule: AlertRule):
+    """Create an alert rule"""
+    try:
+        iot_manager.alert_rules.append(rule)
+        logger.info(f"Alert rule added: {rule.rule_id}")
+        return {"status": "rule_created", "rule_id": rule.rule_id}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
 
 @app.post("/api/iot/alerts/{alert_id}/acknowledge")
-async def acknowledge_alert(alert_id: str, acknowledged_by: str):
+async def acknowledge_alert(alert_id: str, acknowledged_by: str = "system"):
     """Acknowledge an alert"""
-    return {
-        "alert_id": alert_id,
-        "acknowledged": True,
-        "acknowledged_by": acknowledged_by
-    }
+    for alert in iot_manager.alerts:
+        if alert.alert_id == alert_id:
+            alert.acknowledged = True
+            alert.acknowledged_by = acknowledged_by
+            return {"status": "acknowledged", "alert_id": alert_id}
+    
+    raise HTTPException(status_code=404, detail="Alert not found")
 
-# ============ STATISTICS ENDPOINTS ============
+# ============ ANALYTICS ENDPOINTS ============
 
-@app.get("/api/iot/devices/{device_id}/stats")
-async def get_device_stats(device_id: str, time_range: str = "24h"):
-    """Get statistics for a device"""
+@app.get("/api/iot/analytics/device/{device_id}/summary")
+async def get_device_summary(device_id: str):
+    """Get device summary and statistics"""
+    if device_id not in iot_manager.devices:
+        raise HTTPException(status_code=404, detail="Device not found")
+    
+    config = iot_manager.devices[device_id]
+    reading = iot_manager.readings.get(device_id)
+    
+    if not reading:
+        raise HTTPException(status_code=404, detail="No data available")
+    
     return {
         "device_id": device_id,
-        "time_range": time_range,
-        "total_power": 0,
-        "average_power": 0,
-        "peak_power": 0,
-        "daily_yield": 0
+        "device_type": config.device_type,
+        "status": reading.status,
+        "last_update": reading.timestamp,
+        "latest_reading": reading.dict()
     }
 
-@app.get("/api/iot/stats/aggregated")
-async def get_aggregated_stats(time_range: str = "24h"):
-    """Get aggregated statistics across all devices"""
+@app.get("/api/iot/analytics/all/dashboard")
+async def get_dashboard_summary():
+    """Get overview of all devices for dashboard"""
+    total_devices = len(iot_manager.devices)
+    online_count = 0
+    offline_count = 0
+    error_count = 0
+    
+    battery_avg_soc = 0
+    solar_total_power = 0
+    load_total_power = 0
+    
+    battery_count = 0
+    solar_count = 0
+    load_count = 0
+    
+    for reading in iot_manager.readings.values():
+        if reading.status == DeviceStatus.ONLINE:
+            online_count += 1
+        elif reading.status == DeviceStatus.OFFLINE:
+            offline_count += 1
+        else:
+            error_count += 1
+        
+        if reading.battery:
+            battery_avg_soc += reading.battery.soc
+            battery_count += 1
+        
+        if reading.solar:
+            solar_total_power += reading.solar.power
+            solar_count += 1
+        
+        if reading.load:
+            load_total_power += reading.load.power
+            load_count += 1
+    
     return {
-        "time_range": time_range,
-        "total_generation": 0,
-        "total_demand": 0,
-        "battery_status": "unknown",
-        "system_health": "unknown"
+        "timestamp": datetime.utcnow(),
+        "devices": {
+            "total": total_devices,
+            "online": online_count,
+            "offline": offline_count,
+            "error": error_count
+        },
+        "energy": {
+            "battery_avg_soc": battery_avg_soc / battery_count if battery_count > 0 else 0,
+            "solar_generation_w": solar_total_power,
+            "load_consumption_w": load_total_power,
+            "net_power_w": solar_total_power - load_total_power
+        },
+        "alerts": {
+            "active": len([a for a in iot_manager.alerts if not a.resolved_at]),
+            "total": len(iot_manager.alerts)
+        }
     }
 
 # ============ MESH ROUTING ENDPOINTS ============
@@ -386,7 +657,7 @@ if __name__ == "__main__":
     import uvicorn
     
     logger.info(f"🚀 Starting Off-Grid Mesh Optimizer")
-    logger.info(f"📍 Host: {API_HOST}:{API_PORT}")
+    logger.info(f"🖥 Host: {API_HOST}:{API_PORT}")
     logger.info(f"🔧 Debug: {DEBUG}")
     logger.info(f"📚 API Docs: http://{API_HOST}:{API_PORT}/docs")
     

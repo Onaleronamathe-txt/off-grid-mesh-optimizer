@@ -3,8 +3,8 @@
  * Handles device registration, configuration, and data fetching
  * 
  * FIXED: Using import.meta.env for Vite compatibility
+ * COMPLETE: All methods included
  */
-
 import axios from 'axios';
 
 // FIX: Use import.meta.env instead of process.env (Vite requirement)
@@ -73,22 +73,12 @@ export const createShellyConfig = (options = {}) => ({
 
 /**
  * Alert rule configuration builder
- * 
- * @param {Object} options - Rule configuration
- * @example
- * createAlertRule({
- *   rule_id: "low_battery",
- *   device_id: "victron_bmv_001",
- *   condition: "soc < 20",
- *   severity: "critical",
- *   message: "Battery charge is critically low"
- * })
  */
 export const createAlertRule = (options = {}) => ({
   rule_id: options.rule_id || `rule_${Date.now()}`,
   device_id: options.device_id,
-  condition: options.condition, // Python expression
-  severity: options.severity || 'warning', // info, warning, critical, emergency
+  condition: options.condition,
+  severity: options.severity || 'warning',
   message: options.message,
   enabled: options.enabled !== false,
 });
@@ -96,6 +86,33 @@ export const createAlertRule = (options = {}) => ({
 // ============ API CALLS ============
 
 const iotService = {
+  /**
+   * Get list of all registered devices
+   * REQUIRED METHOD
+   */
+  async getDevices() {
+    try {
+      console.log('[iotService] Fetching devices...');
+      const response = await axios.get(`${API_BASE}/api/iot/devices/list`);
+      console.log('[iotService] Devices fetched:', response.data.total_devices);
+      return response.data;
+    } catch (error) {
+      console.error('[iotService] getDevices error:', error);
+      throw new Error(
+        error.response?.data?.detail ||
+        error.message ||
+        'Failed to fetch devices'
+      );
+    }
+  },
+
+  /**
+   * Alias for getDevices for backwards compatibility
+   */
+  async listDevices() {
+    return this.getDevices();
+  },
+
   /**
    * Register a new device with the backend
    * @param {Object} config - Device configuration object
@@ -118,25 +135,6 @@ const iotService = {
         error.response?.data?.detail ||
         error.message ||
         'Failed to register device'
-      );
-    }
-  },
-
-  /**
-   * Get list of all registered devices
-   * @returns {Promise} List of devices with latest readings
-   */
-  async listDevices() {
-    try {
-      const response = await axios.get(`${API_BASE}/api/iot/devices/list`);
-      console.log('[iotService] Fetched devices:', response.data.total_devices);
-      return response.data;
-    } catch (error) {
-      console.error('[iotService] List devices error:', error);
-      throw new Error(
-        error.response?.data?.detail ||
-        error.message ||
-        'Failed to list devices'
       );
     }
   },
@@ -268,7 +266,7 @@ const iotService = {
       
       return response.data;
     } catch (error) {
-      console.error(`[iotService] Acknowledge alert error(${alertId}):`, error);
+      console.error(`[iotService] Acknowledge alert error (${alertId}):`, error);
       throw new Error(
         error.response?.data?.detail ||
         error.message ||
@@ -376,8 +374,31 @@ const iotService = {
       await this.registerDevice(testConfig);
       return true;
     } catch (error) {
-      console.warn(`[iotService] Shelly validation failed(${ipAddress}):`, error.message);
+      console.warn(`[iotService] Shelly validation failed (${ipAddress}):`, error.message);
       return false;
+    }
+  },
+
+  /**
+   * Health check functions for backend connection
+   */
+  async healthCheck() {
+    try {
+      const response = await axios.get(`${API_BASE}/health`);
+      return response.data;
+    } catch (error) {
+      console.error('[iotService] Health check failed:', error);
+      return { status: 'offline' };
+    }
+  },
+
+  async iotHealthCheck() {
+    try {
+      const response = await axios.get(`${API_BASE}/api/health`);
+      return response.data;
+    } catch (error) {
+      console.error('[iotService] IoT health check failed:', error);
+      return { status: 'offline', message: error.message };
     }
   },
 };

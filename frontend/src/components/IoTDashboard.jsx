@@ -1,111 +1,86 @@
+/**
+ * IoT Dashboard Component
+ * Displays all registered devices with real-time monitoring
+ * Features:
+ * - Device list with status indicators
+ * - Real-time battery/solar/load data
+ * - Alert notifications
+ * - Device registration form
+ */
+
 import React, { useEffect, useState } from 'react';
-import { useIoTDevices } from '../hooks/useIoTDevices';
 import iotService from '../services/iotService';
 import './IoTDashboard.css';
 
 const IoTDashboard = () => {
-  const {
-    devices,
-    readings,
-    alerts,
-    isConnected,
-    isLoading,
-    error,
-    subscribeToDevice,
-    startPolling,
-    stopPolling,
-    acknowledgeAlert,
-    getDashboardSummary,
-  } = useIoTDevices();
-
-  const [dashboardSummary, setDashboardSummary] = useState(null);
-  const [selectedDevice, setSelectedDevice] = useState(null);
+  const [devices, setDevices] = useState([]);
+  const [alerts, setAlerts] = useState([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState(null);
   const [showRegisterForm, setShowRegisterForm] = useState(false);
+  const [selectedDevice, setSelectedDevice] = useState(null);
+  const [dashboardSummary, setDashboardSummary] = useState(null);
+
+  // ============ FETCH DEVICES ============
+
+  const fetchDevices = async () => {
+    try {
+      setIsLoading(true);
+      const data = await iotService.getDevices();
+      setDevices(data.devices || []);
+      setError(null);
+    } catch (err) {
+      console.error('Error fetching devices:', err);
+      setError('Failed to load IoT devices');
+      setDevices([]);
+    } finally {
+      setIsLoading(false);
+    }
+  };
 
   // ============ FETCH DASHBOARD SUMMARY ============
 
-  useEffect(() => {
-    const fetchSummary = async () => {
-      try {
-        const summary = await getDashboardSummary();
-        setDashboardSummary(summary);
-      } catch (err) {
-        console.error('Failed to fetch dashboard summary:', err);
-      }
-    };
+  const fetchDashboardSummary = async () => {
+    try {
+      const data = await iotService.getDashboardSummary();
+      setDashboardSummary(data);
+    } catch (err) {
+      console.error('Error fetching dashboard summary:', err);
+    }
+  };
 
-    // Fetch immediately and then every 30 seconds
-    fetchSummary();
-    const interval = setInterval(fetchSummary, 30000);
+  // ============ FETCH ALERTS ============
+
+  const fetchAlerts = async () => {
+    try {
+      const data = await iotService.getActiveAlerts();
+      setAlerts(data.alerts || []);
+    } catch (err) {
+      console.error('Error fetching alerts:', err);
+    }
+  };
+
+  // ============ INITIALIZATION ============
+
+  useEffect(() => {
+    fetchDevices();
+    fetchDashboardSummary();
+    fetchAlerts();
+
+    // Refresh every 30 seconds
+    const interval = setInterval(() => {
+      fetchDevices();
+      fetchDashboardSummary();
+      fetchAlerts();
+    }, 30000);
 
     return () => clearInterval(interval);
-  }, [getDashboardSummary]);
-
-  // ============ SUBSCRIBE TO DEVICES ============
-
-  useEffect(() => {
-    devices.forEach((device) => {
-      subscribeToDevice(device.device_id);
-    });
-  }, [devices, subscribeToDevice]);
+  }, []);
 
   // ============ RENDER FUNCTIONS ============
 
-  const renderConnectionStatus = () => {
-    return (
-      <div className="iot-status-bar">
-        <div
-          className="iot-status-indicator"
-          style={{
-            backgroundColor: isConnected ? '#4CAF50' : '#f44336',
-          }}
-        />
-        <span className="iot-status-text">
-          {isConnected ? 'Connected' : 'Disconnected'}
-        </span>
-      </div>
-    );
-  };
-
-  const renderAlerts = () => {
-    const unacknowledgedAlerts = alerts.filter((a) => !a.acknowledged);
-
-    if (unacknowledgedAlerts.length === 0) {
-      return <div className="iot-no-data">No active alerts</div>;
-    }
-
-    return (
-      <div className="iot-alerts-list">
-        {unacknowledgedAlerts.map((alert) => (
-          <div
-            key={alert.alert_id}
-            className="iot-alert-item"
-            style={{
-              borderLeftColor: getSeverityColor(alert.severity),
-            }}
-          >
-            <div className="iot-alert-header">
-              <span className="iot-alert-severity">{alert.severity.toUpperCase()}</span>
-              <span className="iot-alert-time">
-                {new Date(alert.triggered_at).toLocaleTimeString()}
-              </span>
-            </div>
-            <div className="iot-alert-message">{alert.message}</div>
-            <div className="iot-alert-device">{alert.device_id}</div>
-            <button
-              onClick={() => acknowledgeAlert(alert.alert_id)}
-              className="iot-acknowledge-btn"
-            >
-              Acknowledge
-            </button>
-          </div>
-        ))}
-      </div>
-    );
-  };
-
   const renderDeviceCard = (device) => {
-    const reading = readings[device.device_id];
+    const reading = device.last_reading;
 
     return (
       <div
@@ -138,40 +113,87 @@ const IoTDashboard = () => {
         {reading ? (
           <div className="iot-device-data">
             {/* Battery Data */}
-            {reading.battery && renderBatteryData(reading.battery)}
+            {reading.battery && (
+              <div className="iot-data-section">
+                <h4 className="iot-data-title">🔋 Battery</h4>
+                <div className="iot-data-grid">
+                  <div className="iot-data-item">
+                    <span className="iot-data-label">SoC:</span>
+                    <span className="iot-data-value">{reading.battery.soc.toFixed(1)}%</span>
+                    <div className="iot-progress-bar">
+                      <div
+                        className="iot-progress-fill"
+                        style={{
+                          width: `${reading.battery.soc}%`,
+                          backgroundColor: getBatteryColor(reading.battery.soc),
+                        }}
+                      />
+                    </div>
+                  </div>
+                  <div className="iot-data-item">
+                    <span className="iot-data-label">Voltage:</span>
+                    <span className="iot-data-value">{reading.battery.voltage.toFixed(1)}V</span>
+                  </div>
+                  <div className="iot-data-item">
+                    <span className="iot-data-label">Current:</span>
+                    <span className="iot-data-value">{reading.battery.current.toFixed(1)}A</span>
+                  </div>
+                  <div className="iot-data-item">
+                    <span className="iot-data-label">Power:</span>
+                    <span className="iot-data-value">{reading.battery.power.toFixed(1)}W</span>
+                  </div>
+                </div>
+              </div>
+            )}
 
             {/* Solar Data */}
-            {reading.solar && renderSolarData(reading.solar)}
-
-            {/* Load Data */}
-            {reading.load && renderLoadData(reading.load)}
+            {reading.solar && (
+              <div className="iot-data-section">
+                <h4 className="iot-data-title">☀️ Solar</h4>
+                <div className="iot-data-grid">
+                  <div className="iot-data-item">
+                    <span className="iot-data-label">Power:</span>
+                    <span className="iot-data-value">{reading.solar.power.toFixed(1)}W</span>
+                  </div>
+                  <div className="iot-data-item">
+                    <span className="iot-data-label">Voltage:</span>
+                    <span className="iot-data-value">{reading.solar.voltage.toFixed(1)}V</span>
+                  </div>
+                  <div className="iot-data-item">
+                    <span className="iot-data-label">Current:</span>
+                    <span className="iot-data-value">{reading.solar.current.toFixed(1)}A</span>
+                  </div>
+                </div>
+              </div>
+            )}
 
             {/* Shelly Data */}
-            {reading.shelly && renderShellyData(reading.shelly)}
+            {reading.shelly && (
+              <div className="iot-data-section">
+                <h4 className="iot-data-title">🔌 Shelly</h4>
+                <div className="iot-data-grid">
+                  <div className="iot-data-item">
+                    <span className="iot-data-label">Device:</span>
+                    <span className="iot-data-value">{reading.shelly.estimated_device}</span>
+                  </div>
+                  <div className="iot-data-item">
+                    <span className="iot-data-label">Power:</span>
+                    <span className="iot-data-value">{reading.shelly.power.toFixed(1)}W</span>
+                  </div>
+                  <div className="iot-data-item">
+                    <span className="iot-data-label">Status:</span>
+                    <span className="iot-data-value">{reading.shelly.output ? 'ON' : 'OFF'}</span>
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
         ) : (
           <div className="iot-no-data">Waiting for data...</div>
         )}
 
-        {/* Error Display */}
-        {reading?.status === 'error' && reading.error_message && (
-          <div className="iot-error-message">{reading.error_message}</div>
-        )}
-
         {/* Controls */}
         <div className="iot-device-controls">
-          <button
-            onClick={() => startPolling(device.device_id)}
-            className="iot-btn iot-btn-primary"
-          >
-            Start Polling
-          </button>
-          <button
-            onClick={() => stopPolling(device.device_id)}
-            className="iot-btn iot-btn-danger"
-          >
-            Stop Polling
-          </button>
           <button
             onClick={() => setSelectedDevice(device)}
             className="iot-btn iot-btn-secondary"
@@ -183,127 +205,6 @@ const IoTDashboard = () => {
     );
   };
 
-  const renderBatteryData = (battery) => (
-    <div className="iot-data-section">
-      <h4 className="iot-data-title">🔋 Battery</h4>
-      <div className="iot-data-grid">
-        <div className="iot-data-item">
-          <span className="iot-data-label">SoC:</span>
-          <span className="iot-data-value">{battery.soc.toFixed(1)}%</span>
-          <div className="iot-progress-bar">
-            <div
-              className="iot-progress-fill"
-              style={{
-                width: `${battery.soc}%`,
-                backgroundColor: getBatteryColor(battery.soc),
-              }}
-            />
-          </div>
-        </div>
-        <div className="iot-data-item">
-          <span className="iot-data-label">Voltage:</span>
-          <span className="iot-data-value">{battery.voltage.toFixed(1)}V</span>
-        </div>
-        <div className="iot-data-item">
-          <span className="iot-data-label">Current:</span>
-          <span className="iot-data-value">{battery.current.toFixed(1)}A</span>
-        </div>
-        <div className="iot-data-item">
-          <span className="iot-data-label">Power:</span>
-          <span className="iot-data-value">{battery.power.toFixed(1)}W</span>
-        </div>
-        {battery.temperature && (
-          <div className="iot-data-item">
-            <span className="iot-data-label">Temp:</span>
-            <span className="iot-data-value">{battery.temperature.toFixed(1)}°C</span>
-          </div>
-        )}
-      </div>
-    </div>
-  );
-
-  const renderSolarData = (solar) => (
-    <div className="iot-data-section">
-      <h4 className="iot-data-title">☀️ Solar</h4>
-      <div className="iot-data-grid">
-        <div className="iot-data-item">
-          <span className="iot-data-label">Power:</span>
-          <span className="iot-data-value">{solar.power.toFixed(1)}W</span>
-        </div>
-        <div className="iot-data-item">
-          <span className="iot-data-label">Voltage:</span>
-          <span className="iot-data-value">{solar.voltage.toFixed(1)}V</span>
-        </div>
-        <div className="iot-data-item">
-          <span className="iot-data-label">Current:</span>
-          <span className="iot-data-value">{solar.current.toFixed(1)}A</span>
-        </div>
-        {solar.panel_power && (
-          <div className="iot-data-item">
-            <span className="iot-data-label">Panel Power:</span>
-            <span className="iot-data-value">{solar.panel_power.toFixed(1)}W</span>
-          </div>
-        )}
-        {solar.daily_yield && (
-          <div className="iot-data-item">
-            <span className="iot-data-label">Daily Yield:</span>
-            <span className="iot-data-value">{solar.daily_yield.toFixed(2)}kWh</span>
-          </div>
-        )}
-      </div>
-    </div>
-  );
-
-  const renderLoadData = (load) => (
-    <div className="iot-data-section">
-      <h4 className="iot-data-title">⚡ Load</h4>
-      <div className="iot-data-grid">
-        <div className="iot-data-item">
-          <span className="iot-data-label">Power:</span>
-          <span className="iot-data-value">{load.power.toFixed(1)}W</span>
-        </div>
-        <div className="iot-data-item">
-          <span className="iot-data-label">Voltage:</span>
-          <span className="iot-data-value">{load.voltage.toFixed(1)}V</span>
-        </div>
-        <div className="iot-data-item">
-          <span className="iot-data-label">Current:</span>
-          <span className="iot-data-value">{load.current.toFixed(1)}A</span>
-        </div>
-        {load.power_factor && (
-          <div className="iot-data-item">
-            <span className="iot-data-label">PF:</span>
-            <span className="iot-data-value">{load.power_factor.toFixed(2)}</span>
-          </div>
-        )}
-      </div>
-    </div>
-  );
-
-  const renderShellyData = (shelly) => (
-    <div className="iot-data-section">
-      <h4 className="iot-data-title">🔌 Shelly Device</h4>
-      <div className="iot-data-grid">
-        <div className="iot-data-item">
-          <span className="iot-data-label">Device:</span>
-          <span className="iot-data-value">{shelly.estimated_device}</span>
-        </div>
-        <div className="iot-data-item">
-          <span className="iot-data-label">Power:</span>
-          <span className="iot-data-value">{shelly.power.toFixed(1)}W</span>
-        </div>
-        <div className="iot-data-item">
-          <span className="iot-data-label">Status:</span>
-          <span className="iot-data-value">{shelly.output ? 'ON' : 'OFF'}</span>
-        </div>
-        <div className="iot-data-item">
-          <span className="iot-data-label">Temperature:</span>
-          <span className="iot-data-value">{shelly.temperature.toFixed(1)}°C</span>
-        </div>
-      </div>
-    </div>
-  );
-
   const renderDashboardSummary = () => {
     if (!dashboardSummary) return null;
 
@@ -313,8 +214,14 @@ const IoTDashboard = () => {
           <div className="iot-summary-label">Total Devices</div>
           <div className="iot-summary-value">{dashboardSummary.devices.total}</div>
           <div className="iot-summary-subtext">
-            {dashboardSummary.devices.online} online,{' '}
-            {dashboardSummary.devices.offline} offline
+            {dashboardSummary.devices.online} online
+          </div>
+        </div>
+
+        <div className="iot-summary-card">
+          <div className="iot-summary-label">Avg Battery SoC</div>
+          <div className="iot-summary-value">
+            {dashboardSummary.energy.battery_avg_soc.toFixed(1)}%
           </div>
         </div>
 
@@ -333,16 +240,38 @@ const IoTDashboard = () => {
         </div>
 
         <div className="iot-summary-card">
-          <div className="iot-summary-label">Avg Battery SoC</div>
-          <div className="iot-summary-value">
-            {dashboardSummary.energy.battery_avg_soc.toFixed(1)}%
-          </div>
-        </div>
-
-        <div className="iot-summary-card">
           <div className="iot-summary-label">Active Alerts</div>
           <div className="iot-summary-value">{dashboardSummary.alerts.active}</div>
         </div>
+      </div>
+    );
+  };
+
+  const renderAlerts = () => {
+    if (alerts.length === 0) {
+      return <div className="iot-no-data">No active alerts</div>;
+    }
+
+    return (
+      <div className="iot-alerts-list">
+        {alerts.map((alert) => (
+          <div
+            key={alert.alert_id}
+            className="iot-alert-item"
+            style={{
+              borderLeftColor: getSeverityColor(alert.severity),
+            }}
+          >
+            <div className="iot-alert-header">
+              <span className="iot-alert-severity">{alert.severity.toUpperCase()}</span>
+              <span className="iot-alert-time">
+                {new Date(alert.triggered_at).toLocaleTimeString()}
+              </span>
+            </div>
+            <div className="iot-alert-message">{alert.message}</div>
+            <div className="iot-alert-device">{alert.device_id}</div>
+          </div>
+        ))}
       </div>
     );
   };
@@ -352,52 +281,61 @@ const IoTDashboard = () => {
   return (
     <div className="iot-dashboard-container">
       <div className="iot-dashboard-header">
-        <h1 className="iot-dashboard-title">Real-Time IoT Monitoring Dashboard</h1>
-        {renderConnectionStatus()}
+        <h2 className="iot-dashboard-title">📊 IoT Devices</h2>
       </div>
 
       {error && <div className="iot-error-banner">{error}</div>}
 
-      {isLoading && <div className="iot-loading-banner">Loading...</div>}
+      {isLoading && <div className="iot-loading-banner">Loading devices...</div>}
 
       {/* Dashboard Summary */}
       {renderDashboardSummary()}
 
       {/* Alerts Section */}
-      <div className="iot-section">
-        <h2 className="iot-section-title">⚠️ Alerts</h2>
-        {renderAlerts()}
-      </div>
+      {alerts.length > 0 && (
+        <div className="iot-section">
+          <h3 className="iot-section-title">⚠️ Active Alerts</h3>
+          {renderAlerts()}
+        </div>
+      )}
 
       {/* Devices Section */}
       <div className="iot-section">
-        <h2 className="iot-section-title">📊 Devices</h2>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '15px' }}>
+          <h3 className="iot-section-title">Registered Devices</h3>
+          <button
+            onClick={() => setShowRegisterForm(!showRegisterForm)}
+            className="iot-register-btn"
+          >
+            {showRegisterForm ? '✕ Hide' : '+ Register Device'}
+          </button>
+        </div>
+
+        {showRegisterForm && (
+          <RegisterDeviceForm
+            onSuccess={() => {
+              setShowRegisterForm(false);
+              fetchDevices();
+            }}
+          />
+        )}
+
         <div className="iot-devices-grid">
           {devices.length === 0 ? (
-            <div className="iot-no-data">No devices registered</div>
+            <div className="iot-no-data">
+              {isLoading ? 'Loading...' : 'No IoT devices registered'}
+            </div>
           ) : (
             devices.map((device) => renderDeviceCard(device))
           )}
         </div>
       </div>
 
-      {/* Register Button */}
-      <button
-        onClick={() => setShowRegisterForm(!showRegisterForm)}
-        className="iot-register-btn"
-      >
-        {showRegisterForm ? 'Hide Form' : '+ Register Device'}
-      </button>
-
-      {showRegisterForm && (
-        <RegisterDeviceForm onSuccess={() => setShowRegisterForm(false)} />
-      )}
-
       {/* Device Details Modal */}
       {selectedDevice && (
         <DeviceDetailsModal
           device={selectedDevice}
-          reading={readings[selectedDevice.device_id]}
+          reading={selectedDevice.last_reading}
           onClose={() => setSelectedDevice(null)}
         />
       )}
@@ -444,6 +382,7 @@ const RegisterDeviceForm = ({ onSuccess }) => {
   const handleSubmit = async (e) => {
     e.preventDefault();
     setIsSubmitting(true);
+    setMessage('');
 
     try {
       let config;
@@ -453,7 +392,7 @@ const RegisterDeviceForm = ({ onSuccess }) => {
           device_id: formData.device_id || `victron_bmv_${Date.now()}`,
           device_type: 'victron_bmv',
           enabled: true,
-          location: formData.location,
+          location: formData.location || 'Unnamed',
           victron: {
             vrm_portal_id: formData.vrm_portal_id,
             vrm_auth_token: formData.vrm_auth_token,
@@ -465,7 +404,7 @@ const RegisterDeviceForm = ({ onSuccess }) => {
           device_id: formData.device_id || `solaredge_${Date.now()}`,
           device_type: 'solaredge_inverter',
           enabled: true,
-          location: formData.location,
+          location: formData.location || 'Unnamed',
           solaredge: {
             site_id: formData.site_id,
             api_key: formData.api_key,
@@ -477,7 +416,7 @@ const RegisterDeviceForm = ({ onSuccess }) => {
           device_id: formData.device_id || `shelly_${Date.now()}`,
           device_type: 'shelly_relay',
           enabled: true,
-          location: formData.location,
+          location: formData.location || 'Unnamed',
           shelly: {
             device_id: formData.device_id || `shelly_${Date.now()}`,
             ip_address: formData.ip_address,
@@ -487,10 +426,11 @@ const RegisterDeviceForm = ({ onSuccess }) => {
       }
 
       await iotService.registerDevice(config);
-      setMessage('Device registered successfully!');
+      setMessage('✓ Device registered successfully!');
+      setFormData({});
       setTimeout(() => onSuccess(), 1500);
     } catch (err) {
-      setMessage(`Error: ${err.message}`);
+      setMessage(`✗ Error: ${err.message}`);
     } finally {
       setIsSubmitting(false);
     }
@@ -498,25 +438,24 @@ const RegisterDeviceForm = ({ onSuccess }) => {
 
   return (
     <form onSubmit={handleSubmit} className="iot-form">
-      <h3>Register New Device</h3>
+      <h3>Register New IoT Device</h3>
 
       <select
         value={deviceType}
         onChange={(e) => setDeviceType(e.target.value)}
         className="iot-input"
+        style={{ marginBottom: '10px' }}
       >
         <option value="victron_bmv">Victron BMV (Battery Monitor)</option>
         <option value="solaredge_inverter">SolarEdge Inverter</option>
-        <option value="shelly_relay">Shelly Relay</option>
+        <option value="shelly_relay">Shelly Smart Relay</option>
       </select>
 
       <input
         type="text"
         placeholder="Location (e.g., Shack A)"
         value={formData.location || ''}
-        onChange={(e) =>
-          setFormData({ ...formData, location: e.target.value })
-        }
+        onChange={(e) => setFormData({ ...formData, location: e.target.value })}
         className="iot-input"
       />
 
@@ -546,9 +485,7 @@ const RegisterDeviceForm = ({ onSuccess }) => {
             type="number"
             placeholder="Poll Interval (seconds)"
             value={formData.poll_interval || 30}
-            onChange={(e) =>
-              setFormData({ ...formData, poll_interval: e.target.value })
-            }
+            onChange={(e) => setFormData({ ...formData, poll_interval: e.target.value })}
             className="iot-input"
             min="5"
             max="3600"
@@ -562,9 +499,7 @@ const RegisterDeviceForm = ({ onSuccess }) => {
             type="text"
             placeholder="Site ID"
             value={formData.site_id || ''}
-            onChange={(e) =>
-              setFormData({ ...formData, site_id: e.target.value })
-            }
+            onChange={(e) => setFormData({ ...formData, site_id: e.target.value })}
             className="iot-input"
             required
           />
@@ -572,9 +507,7 @@ const RegisterDeviceForm = ({ onSuccess }) => {
             type="password"
             placeholder="API Key"
             value={formData.api_key || ''}
-            onChange={(e) =>
-              setFormData({ ...formData, api_key: e.target.value })
-            }
+            onChange={(e) => setFormData({ ...formData, api_key: e.target.value })}
             className="iot-input"
             required
           />
@@ -587,9 +520,7 @@ const RegisterDeviceForm = ({ onSuccess }) => {
             type="text"
             placeholder="Shelly IP Address (e.g., 192.168.1.100)"
             value={formData.ip_address || ''}
-            onChange={(e) =>
-              setFormData({ ...formData, ip_address: e.target.value })
-            }
+            onChange={(e) => setFormData({ ...formData, ip_address: e.target.value })}
             className="iot-input"
             required
           />
@@ -597,9 +528,7 @@ const RegisterDeviceForm = ({ onSuccess }) => {
             type="number"
             placeholder="Poll Interval (seconds)"
             value={formData.poll_interval || 10}
-            onChange={(e) =>
-              setFormData({ ...formData, poll_interval: e.target.value })
-            }
+            onChange={(e) => setFormData({ ...formData, poll_interval: e.target.value })}
             className="iot-input"
             min="5"
             max="300"
@@ -612,14 +541,23 @@ const RegisterDeviceForm = ({ onSuccess }) => {
         disabled={isSubmitting}
         className="iot-btn iot-btn-primary"
         style={{
-          opacity: isSubmitting ? 0.5 : 1,
           width: '100%',
+          opacity: isSubmitting ? 0.5 : 1,
         }}
       >
         {isSubmitting ? 'Registering...' : 'Register Device'}
       </button>
 
-      {message && <div className="iot-message">{message}</div>}
+      {message && (
+        <div
+          className="iot-message"
+          style={{
+            color: message.includes('Error') ? '#f44336' : '#4CAF50',
+          }}
+        >
+          {message}
+        </div>
+      )}
     </form>
   );
 };
@@ -652,16 +590,6 @@ const DeviceDetailsModal = ({ device, reading, onClose }) => {
               ? new Date(reading.timestamp).toLocaleString()
               : 'N/A'}
           </div>
-          {device.consecutive_failures > 0 && (
-            <div>
-              <strong>Consecutive Failures:</strong> {device.consecutive_failures}
-            </div>
-          )}
-          {device.last_error && (
-            <div>
-              <strong>Last Error:</strong> {device.last_error}
-            </div>
-          )}
         </div>
 
         {reading && (
